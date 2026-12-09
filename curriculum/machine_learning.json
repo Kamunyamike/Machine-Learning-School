@@ -1,0 +1,961 @@
+{
+  "title": "ML Mentor AI Curriculum",
+  "version": 2,
+  "structure": "paths → modules → lessons (I DO explanation, WE DO guided_example, YOU DO practice_task, reflection); every path and module lists exercises/outcomes",
+  "paths": [
+    {
+      "id": "python_foundations",
+      "title": "Python Foundations",
+      "icon": "🐍",
+      "level": "Beginner",
+      "estimated_hours": 20,
+      "prerequisites": [],
+      "description": "Start from zero. Variables, data types, control flow, functions and the core data structures every data scientist uses daily.",
+      "outcomes": [
+        "Write and run Python scripts using variables, data types and f-strings",
+        "Control program flow with conditions and loops",
+        "Store and process data with lists and dictionaries",
+        "Write reusable, documented functions"
+      ],
+      "modules": [
+        {
+          "id": "py-01",
+          "module": "Python Basics",
+          "lessons": [
+            {
+              "id": "py-01-01",
+              "title": "Variables, Types & Printing",
+              "duration_min": 30,
+              "objective": "Create variables, recognise int, float, str and bool, and print formatted output.",
+              "explanation": "A variable is a labelled box that stores a value. Python works out the type for you: 42 is an int, 3.5 is a float, 'Kisumu' is a str, True is a bool. f-strings let you mix text and values: f'{name} is {age} years old'.",
+              "guided_example": "name = 'Amina'\nage = 24\nheight_m = 1.68\nis_student = True\nprint(type(age), type(height_m))\nprint(f'{name} is {age} years old and {height_m} m tall')\n# What will type(is_student) print?",
+              "practice_task": "Store your name, county and favourite number in variables and print one sentence using an f-string.",
+              "reflection": "Why do you think Python needs to know the type of a value?",
+              "skills": [
+                "Python basics"
+              ]
+            },
+            {
+              "id": "py-01-02",
+              "title": "Conditions and Loops",
+              "duration_min": 40,
+              "objective": "Use if/elif/else and for/while loops to make decisions and repeat work.",
+              "explanation": "if statements let code make decisions. for loops repeat an action for every item in a collection. Indentation (4 spaces) shows which lines belong to the block.",
+              "guided_example": "scores = [45, 72, 88, 39]\nfor s in scores:\n    if s >= 70:\n        print(s, 'Distinction')\n    elif s >= 50:\n        print(s, 'Pass')\n    else:\n        print(s, 'Fail')",
+              "practice_task": "Write a loop that prints the numbers 1-20, replacing multiples of 3 with 'Fizz' and multiples of 5 with 'Buzz'.",
+              "reflection": "What happens if you forget to indent a line inside a loop?",
+              "skills": [
+                "Python basics",
+                "Control flow"
+              ]
+            }
+          ],
+          "exercises": [
+            "Write a program that classifies a temperature as cold, warm or hot."
+          ],
+          "resources": [
+            {
+              "title": "The Python Tutorial: An Informal Introduction",
+              "url": "https://docs.python.org/3/tutorial/introduction.html"
+            }
+          ],
+          "outcomes": [
+            "Create variables, recognise int, float, str and bool, and print formatted output.",
+            "Use if/elif/else and for/while loops to make decisions and repeat work."
+          ]
+        },
+        {
+          "id": "py-02",
+          "module": "Data Structures",
+          "lessons": [
+            {
+              "id": "py-02-01",
+              "title": "Lists and Dictionaries",
+              "duration_min": 40,
+              "objective": "Store and access collections with lists and dictionaries.",
+              "explanation": "A list is an ordered collection: ['Maize', 'Beans']. Access by position, starting at 0. A dictionary maps keys to values: {'Maize': 1800}. Access by key. Most data you will meet (JSON, API responses, DataFrame rows) is built from lists and dicts.",
+              "guided_example": "crops = ['Maize', 'Beans', 'Tea']\nyields = {'Maize': 1800, 'Beans': 700, 'Tea': 2500}\nprint(crops[0], crops[-1])\nfor crop in crops:\n    print(crop, yields[crop])\nyields['Sorghum'] = 1100\nprint(len(yields))",
+              "practice_task": "Create a dictionary of 5 counties and their populations, then print the county with the largest population.",
+              "reflection": "When would you choose a dictionary over a list?",
+              "skills": [
+                "Python basics",
+                "Data structures"
+              ]
+            }
+          ],
+          "exercises": [
+            "Use a list comprehension to square every number in a list."
+          ],
+          "resources": [
+            {
+              "title": "Python Tutorial: Data Structures",
+              "url": "https://docs.python.org/3/tutorial/datastructures.html"
+            }
+          ],
+          "outcomes": [
+            "Store and access collections with lists and dictionaries."
+          ]
+        },
+        {
+          "id": "py-03",
+          "module": "Functions",
+          "lessons": [
+            {
+              "id": "py-03-01",
+              "title": "Writing Functions",
+              "duration_min": 40,
+              "objective": "Write reusable functions with parameters, return values and docstrings.",
+              "explanation": "A function packages code you want to reuse. Define it with def, give it inputs (parameters) and send back a result with return. Good functions do one thing and have a clear name.",
+              "guided_example": "def bmi(weight_kg, height_m):\n    \"\"\"Return Body Mass Index rounded to 1 decimal.\"\"\"\n    return round(weight_kg / height_m ** 2, 1)\n\nprint(bmi(70, 1.75))\nprint(bmi(height_m=1.6, weight_kg=55))",
+              "practice_task": "Write a function loan_repayment(principal, rate, months) that returns the monthly payment for a simple-interest loan.",
+              "reflection": "What is the difference between print and return?",
+              "skills": [
+                "Python basics",
+                "Functions"
+              ]
+            }
+          ],
+          "exercises": [
+            "Write a function that cleans a string: strip spaces and convert to title case."
+          ],
+          "resources": [
+            {
+              "title": "Python Tutorial: Defining Functions",
+              "url": "https://docs.python.org/3/tutorial/controlflow.html#defining-functions"
+            }
+          ],
+          "outcomes": [
+            "Write reusable functions with parameters, return values and docstrings."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data_analysis",
+      "title": "Data Analysis",
+      "icon": "📊",
+      "level": "Beginner",
+      "estimated_hours": 25,
+      "prerequisites": [
+        "python_foundations"
+      ],
+      "description": "Load, explore, clean, summarise and visualise data with pandas and Plotly, and turn numbers into insights.",
+      "outcomes": [
+        "Load, inspect and filter tabular data with pandas",
+        "Summarise data by group with groupby and pivot tables",
+        "Choose and build the right Plotly chart for a question",
+        "Turn analysis results into clear, insight-led statements"
+      ],
+      "modules": [
+        {
+          "id": "da-01",
+          "module": "pandas Fundamentals",
+          "lessons": [
+            {
+              "id": "da-01-01",
+              "title": "DataFrames: Loading and Inspecting",
+              "duration_min": 40,
+              "objective": "Load a CSV into a DataFrame and inspect it with head, info, describe and shape.",
+              "explanation": "A DataFrame is a table: rows are records, columns are variables. The first thing you do with any dataset is look at it: shape (size), head() (first rows), info() (types and missing values), describe() (summary statistics).",
+              "guided_example": "import pandas as pd\ndf = pd.read_csv('healthcare_beginner_500.csv')\nprint(df.shape)\nprint(df.head())\ndf.info()\nprint(df.describe())",
+              "practice_task": "Generate any dataset in the Dataset Lab, load it and write three observations from info() and describe().",
+              "reflection": "What can describe() tell you about possible outliers?",
+              "skills": [
+                "pandas",
+                "EDA"
+              ]
+            },
+            {
+              "id": "da-01-02",
+              "title": "Selecting and Filtering",
+              "duration_min": 40,
+              "objective": "Select columns and filter rows with boolean conditions, loc and query.",
+              "explanation": "df['col'] selects a column; df[['a','b']] selects several. Boolean filters keep rows that match a condition: df[df['age'] > 60]. Combine conditions with & (and) and | (or), wrapping each in brackets.",
+              "guided_example": "older_smokers = df[(df['age'] > 60) & (df['smoker'] == 'Yes')]\nprint(len(older_smokers))\nprint(df.loc[df['county'] == 'Kisumu', ['age', 'bmi']].head())",
+              "practice_task": "Find all patients from Nairobi with systolic_bp above 140. What percentage of Nairobi patients is that?",
+              "reflection": "Why do you need brackets around each condition when combining filters?",
+              "skills": [
+                "pandas"
+              ]
+            }
+          ],
+          "exercises": [
+            "Sort a DataFrame by two columns and show the top 10 rows."
+          ],
+          "resources": [
+            {
+              "title": "pandas: 10 minutes to pandas",
+              "url": "https://pandas.pydata.org/docs/user_guide/10min.html"
+            }
+          ],
+          "outcomes": [
+            "Load a CSV into a DataFrame and inspect it with head, info, describe and shape.",
+            "Select columns and filter rows with boolean conditions, loc and query."
+          ]
+        },
+        {
+          "id": "da-02",
+          "module": "Grouping and Aggregation",
+          "lessons": [
+            {
+              "id": "da-02-01",
+              "title": "groupby and Pivot Tables",
+              "duration_min": 45,
+              "objective": "Summarise data by group using groupby, agg and pivot_table.",
+              "explanation": "groupby splits data into groups, applies a calculation and combines the results: 'average yield per crop'. agg lets you compute several statistics at once.",
+              "guided_example": "summary = df.groupby('crop')['yield_kg_per_acre'].agg(['mean', 'median', 'count'])\nprint(summary.sort_values('mean', ascending=False))\nprint(pd.pivot_table(df, values='yield_kg_per_acre', index='crop', columns='irrigation', aggfunc='mean'))",
+              "practice_task": "In an Agriculture dataset, does irrigation increase yield for every crop? Use a pivot table to answer.",
+              "reflection": "What question could a farmer's cooperative answer with groupby?",
+              "skills": [
+                "pandas",
+                "EDA"
+              ]
+            }
+          ],
+          "exercises": [
+            "Compute the churn rate by membership tier in a Retail dataset."
+          ],
+          "resources": [
+            {
+              "title": "pandas: Group by",
+              "url": "https://pandas.pydata.org/docs/user_guide/groupby.html"
+            }
+          ],
+          "outcomes": [
+            "Summarise data by group using groupby, agg and pivot_table."
+          ]
+        },
+        {
+          "id": "da-03",
+          "module": "Visualisation",
+          "lessons": [
+            {
+              "id": "da-03-01",
+              "title": "Charts with Plotly",
+              "duration_min": 45,
+              "objective": "Create histograms, bar charts, box plots and scatter plots with Plotly Express and choose the right chart.",
+              "explanation": "Choose the chart by the question: distribution → histogram or box plot; comparison across groups → bar chart; relationship between two numbers → scatter plot; change over time → line chart. Always label axes and give a title that states the insight.",
+              "guided_example": "import plotly.express as px\nfig = px.box(df, x='crop', y='yield_kg_per_acre', title='Tea has the highest median yield')\nfig.show()\npx.scatter(df, x='rainfall_mm', y='yield_kg_per_acre', color='crop').show()",
+              "practice_task": "Create 3 charts for any dataset, each answering a different question, with an insight-style title.",
+              "reflection": "What makes a chart misleading?",
+              "skills": [
+                "Data visualisation",
+                "Communication"
+              ]
+            }
+          ],
+          "exercises": [
+            "Recreate one chart with matplotlib and compare it with the Plotly version."
+          ],
+          "resources": [
+            {
+              "title": "Plotly Express in Python",
+              "url": "https://plotly.com/python/plotly-express/"
+            }
+          ],
+          "outcomes": [
+            "Create histograms, bar charts, box plots and scatter plots with Plotly Express and choose the right chart."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "machine_learning",
+      "title": "Machine Learning",
+      "icon": "🤖",
+      "level": "Intermediate",
+      "estimated_hours": 40,
+      "prerequisites": [
+        "python_foundations",
+        "data_analysis"
+      ],
+      "description": "Go from raw, messy data to trained and evaluated models. Cleaning, encoding, scaling, regression, regularisation and classification, ending in a full mini project.",
+      "outcomes": [
+        "Clean real-world data: missing values, duplicates, outliers and messy categories",
+        "Encode categorical features and scale numeric features without data leakage",
+        "Train, evaluate and interpret linear and logistic regression models",
+        "Diagnose overfitting and control it with Ridge and Lasso regularisation",
+        "Deliver an end-to-end, documented ML project notebook"
+      ],
+      "modules": [
+        {
+          "id": "ml-01",
+          "module": "Introduction to Machine Learning",
+          "lessons": [
+            {
+              "id": "ml-01-01",
+              "title": "What is Machine Learning?",
+              "duration_min": 30,
+              "objective": "Explain what ML is, the difference between supervised and unsupervised learning, and the standard ML workflow.",
+              "explanation": "Traditional programming: you write the rules. Machine learning: you give the computer examples (data) and answers (labels), and it learns the rules itself. If you show a model 10,000 past loans and whether each was repaid, it can learn patterns that predict whether a new loan will be repaid.\n\nSupervised learning has a target column to predict: regression predicts numbers (crop yield, house price); classification predicts categories (default / no default). Unsupervised learning has no target: it finds structure, such as customer segments.\n\nEvery project follows the same workflow: define the problem → collect data → clean → encode & scale → split → train → evaluate → improve → communicate.",
+              "guided_example": "import pandas as pd\nfrom sklearn.linear_model import LinearRegression\n\n# Tiny dataset: hours studied -> exam score\ndf = pd.DataFrame({'hours': [1, 2, 3, 4, 5], 'score': [52, 58, 65, 71, 78]})\n\nX = df[['hours']]   # features (2-D)\ny = df['score']     # target (1-D)\n\nmodel = LinearRegression().fit(X, y)   # the model *learns* the rule\nprint(model.predict(pd.DataFrame({'hours': [6]})))  # predict an unseen student\n# Before running: what score do you expect for 6 hours?",
+              "practice_task": "For each problem, say whether it is regression, classification or unsupervised: (1) predicting maize yield in kg, (2) flagging fraudulent M-Pesa transactions, (3) grouping shoppers by behaviour, (4) predicting next month's electricity bill.",
+              "reflection": "Think of a problem in your community or workplace. What would the features be, and what would the target be?",
+              "skills": [
+                "ML fundamentals",
+                "Problem framing"
+              ]
+            }
+          ],
+          "exercises": [
+            "List three ML problems from your own context and label each as regression or classification."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Getting Started",
+              "url": "https://scikit-learn.org/stable/getting_started.html"
+            }
+          ],
+          "outcomes": [
+            "Explain what ML is, the difference between supervised and unsupervised learning, and the standard ML workflow."
+          ]
+        },
+        {
+          "id": "ml-02",
+          "module": "Data Cleaning",
+          "lessons": [
+            {
+              "id": "ml-02-01",
+              "title": "Handling Missing Values",
+              "duration_min": 45,
+              "objective": "Detect missing values and choose between dropping, mean/median imputation and mode imputation.",
+              "explanation": "Real data has gaps: a nurse forgets to record blood pressure, a farmer skips a survey question. Most scikit-learn models crash on NaN, so we must decide what to do.\n\n• Drop rows when very few are missing and they are random.\n• Drop a column when most of it is missing.\n• Impute numbers with the median (robust to outliers) or mean.\n• Impute categories with the mode (most frequent value) or a new 'Unknown' category.\n\nAlways ask *why* the data is missing. Sometimes missingness itself is informative.",
+              "guided_example": "import pandas as pd\nimport numpy as np\n\ndf = pd.DataFrame({\n    'age': [25, np.nan, 40, 35, np.nan],\n    'county': ['Nairobi', 'Kisumu', None, 'Nairobi', 'Nakuru'],\n    'income': [30000, 45000, 52000, np.nan, 38000],\n})\n\nprint(df.isna().sum())            # 1. how many missing per column?\nprint(df.isna().mean() * 100)     # 2. as a percentage\n\ndf['age'] = df['age'].fillna(df['age'].median())\ndf['income'] = df['income'].fillna(df['income'].median())\ndf['county'] = df['county'].fillna(df['county'].mode()[0])\nprint(df)",
+              "practice_task": "Generate a Beginner Healthcare dataset in the Dataset Lab. Find every column with missing values, decide a strategy for each and write one sentence justifying it.",
+              "reflection": "When could filling missing values with the mean be misleading?",
+              "skills": [
+                "Data cleaning",
+                "pandas"
+              ]
+            },
+            {
+              "id": "ml-02-02",
+              "title": "Duplicates, Outliers & Messy Categories",
+              "duration_min": 45,
+              "objective": "Remove duplicates, detect outliers with the IQR rule and standardise inconsistent category labels.",
+              "explanation": "Duplicates inflate your data and can leak into both train and test sets. Use df.duplicated() and df.drop_duplicates().\n\nOutliers are extreme values. Some are errors (age = 450); some are real (a very rich customer). The IQR rule flags values below Q1 − 1.5·IQR or above Q3 + 1.5·IQR. Investigate before deleting: fix errors, cap (winsorise) or keep real extremes.\n\nMessy categories like 'Male', 'male ', 'M' are the same thing to a human but three different values to a model. Clean them with .str.strip().str.title() and .replace().",
+              "guided_example": "import pandas as pd\n\ndf = pd.DataFrame({\n    'gender': ['Male', 'male ', 'FEMALE', 'Female', 'Male'],\n    'income': [30000, 32000, 31000, 950000, 30000],\n})\n\ndf['gender'] = df['gender'].str.strip().str.title()\nprint(df['gender'].value_counts())\n\nq1, q3 = df['income'].quantile([0.25, 0.75])\niqr = q3 - q1\nlow, high = q1 - 1.5 * iqr, q3 + 1.5 * iqr\nprint(df[(df['income'] < low) | (df['income'] > high)])   # which row is flagged?\n\nprint('duplicates:', df.duplicated().sum())\ndf = df.drop_duplicates()",
+              "practice_task": "Generate an Intermediate Retail dataset. Count duplicates, clean `preferred_payment` and `membership_tier`, and use the IQR rule on `avg_basket_kes`. Decide: errors or big spenders?",
+              "reflection": "Why should you remove duplicates *before* splitting into train and test sets?",
+              "skills": [
+                "Data cleaning",
+                "Outlier detection"
+              ]
+            }
+          ],
+          "exercises": [
+            "Write a function clean(df) that strips and title-cases every text column.",
+            "Plot a boxplot of a numeric column before and after capping outliers at the 1st and 99th percentiles."
+          ],
+          "resources": [
+            {
+              "title": "pandas: Working with missing data",
+              "url": "https://pandas.pydata.org/docs/user_guide/missing_data.html"
+            },
+            {
+              "title": "scikit-learn: Imputation of missing values",
+              "url": "https://scikit-learn.org/stable/modules/impute.html"
+            }
+          ],
+          "outcomes": [
+            "Detect missing values and choose between dropping, mean/median imputation and mode imputation.",
+            "Remove duplicates, detect outliers with the IQR rule and standardise inconsistent category labels."
+          ]
+        },
+        {
+          "id": "ml-03",
+          "module": "Encoding",
+          "lessons": [
+            {
+              "id": "ml-03-01",
+              "title": "Label Encoding",
+              "duration_min": 30,
+              "objective": "Convert categories to integers and understand when that is (and is not) appropriate.",
+              "explanation": "Models do maths, and you cannot multiply 'Nairobi' by 0.5. Encoding turns text into numbers.\n\nLabel encoding gives each category an integer: Primary=0, Secondary=1, Degree=2. This is perfect when categories have a natural order (ordinal data) and for encoding the *target* in classification.\n\nThe danger: for nominal data (no order, like county) the model may think Nakuru (2) > Kisumu (1), which is meaningless.",
+              "guided_example": "from sklearn.preprocessing import LabelEncoder\nimport pandas as pd\n\ndf = pd.DataFrame({'defaulted': ['No', 'Yes', 'No', 'Yes']})\nle = LabelEncoder()\ndf['defaulted_enc'] = le.fit_transform(df['defaulted'])\nprint(df)\nprint(le.classes_)   # which string became 0 and which became 1?",
+              "practice_task": "In a Finance dataset, which columns are ordinal and which are nominal? Label-encode only the ordinal ones.",
+              "reflection": "Why is label-encoding `county` risky for Linear Regression?",
+              "skills": [
+                "Encoding",
+                "Feature engineering"
+              ]
+            },
+            {
+              "id": "ml-03-02",
+              "title": "One-Hot Encoding",
+              "duration_min": 40,
+              "objective": "Use one-hot encoding for nominal categories and avoid the dummy-variable trap.",
+              "explanation": "One-hot encoding creates one 0/1 column per category. Colour = Red/Blue/Green becomes colour_Red, colour_Blue, colour_Green. No fake order is introduced.\n\nWith pd.get_dummies(drop_first=True) or OneHotEncoder(drop='first') we drop one column, because it can be inferred from the others (the dummy-variable trap, which hurts linear models).\n\nWatch out for high-cardinality columns (e.g. 500 product codes); they create hundreds of columns.",
+              "guided_example": "import pandas as pd\n\ndf = pd.DataFrame({'colour': ['Red', 'Blue', 'Green', 'Blue'], 'price': [10, 12, 9, 11]})\nencoded = pd.get_dummies(df, columns=['colour'], drop_first=True, dtype=int)\nprint(encoded)\n# Which colour disappeared, and how can you still tell when a row is that colour?",
+              "practice_task": "One-hot encode `crop`, `soil_type` and `county` in an Agriculture dataset. How many columns do you have before and after?",
+              "reflection": "In your own words: what problem does one-hot encoding solve that label encoding creates?",
+              "skills": [
+                "Encoding",
+                "Feature engineering"
+              ]
+            },
+            {
+              "id": "ml-03-03",
+              "title": "Mapping Categories Manually",
+              "duration_min": 25,
+              "objective": "Use dictionaries and .map() for explicit, readable encodings of ordinal variables.",
+              "explanation": "Sometimes you want full control over the numbers. A dictionary + .map() makes the order explicit and readable: {'Low': 0, 'Middle': 1, 'High': 2}.\n\nAny value not in the dictionary becomes NaN, which is a useful signal that your data has unexpected or messy labels.",
+              "guided_example": "import pandas as pd\n\ndf = pd.DataFrame({'income_band': ['Low', 'High', 'Middle', 'low']})\norder = {'Low': 0, 'Middle': 1, 'High': 2}\ndf['income_band_num'] = df['income_band'].map(order)\nprint(df)   # why is the last row NaN? How would you fix it?",
+              "practice_task": "Map `parental_education` in an Education dataset to 0-3 in a sensible order, then check for NaNs produced by messy labels.",
+              "reflection": "When would you choose .map() over LabelEncoder?",
+              "skills": [
+                "Encoding",
+                "pandas"
+              ]
+            }
+          ],
+          "exercises": [
+            "Build a ColumnTransformer that one-hot encodes nominal columns and passes numeric columns through.",
+            "Compare the number of features produced by one-hot encoding each categorical column in a Retail dataset."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Encoding categorical features",
+              "url": "https://scikit-learn.org/stable/modules/preprocessing.html#encoding-categorical-features"
+            },
+            {
+              "title": "pandas.get_dummies",
+              "url": "https://pandas.pydata.org/docs/reference/api/pandas.get_dummies.html"
+            }
+          ],
+          "outcomes": [
+            "Convert categories to integers and understand when that is (and is not) appropriate.",
+            "Use one-hot encoding for nominal categories and avoid the dummy-variable trap.",
+            "Use dictionaries and .map() for explicit, readable encodings of ordinal variables."
+          ]
+        },
+        {
+          "id": "ml-04",
+          "module": "Scaling",
+          "lessons": [
+            {
+              "id": "ml-04-01",
+              "title": "Standardisation & Normalisation",
+              "duration_min": 35,
+              "objective": "Apply StandardScaler and MinMaxScaler and know which models need scaling.",
+              "explanation": "Income is in tens of thousands; age is under 100. Models that use distances or penalties (KNN, SVM, Logistic Regression, Ridge, Lasso, neural networks) would think income matters 1,000× more simply because its numbers are bigger.\n\n• StandardScaler: (x − mean) / std → mean 0, std 1. The usual default.\n• MinMaxScaler: squeezes values into 0-1. Useful for neural networks and bounded features.\n\nTree models (Decision Trees, Random Forests) do not need scaling.\n\nGolden rule: fit the scaler on the TRAINING data only, then transform both train and test. Otherwise test information leaks into training.",
+              "guided_example": "import numpy as np\nfrom sklearn.preprocessing import StandardScaler, MinMaxScaler\n\nX_train = np.array([[25, 30000], [40, 52000], [35, 41000]])\nX_test = np.array([[30, 45000]])\n\nscaler = StandardScaler().fit(X_train)       # learn mean & std from train only\nprint(scaler.transform(X_train).round(2))\nprint(scaler.transform(X_test).round(2))     # same rule applied to test\n\nprint(MinMaxScaler().fit_transform(X_train).round(2))",
+              "practice_task": "Scale the numeric columns of a Finance dataset with StandardScaler *after* splitting. Print the mean and std of each scaled training column.",
+              "reflection": "Explain data leakage to a friend using the scaler as your example.",
+              "skills": [
+                "Feature scaling",
+                "Data leakage"
+              ]
+            }
+          ],
+          "exercises": [
+            "Train Logistic Regression with and without scaling on the same data and compare accuracy and convergence warnings."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Standardization",
+              "url": "https://scikit-learn.org/stable/modules/preprocessing.html#standardization-or-mean-removal-and-variance-scaling"
+            }
+          ],
+          "outcomes": [
+            "Apply StandardScaler and MinMaxScaler and know which models need scaling."
+          ]
+        },
+        {
+          "id": "ml-05",
+          "module": "Train-Test Split",
+          "lessons": [
+            {
+              "id": "ml-05-01",
+              "title": "Splitting Data the Right Way",
+              "duration_min": 30,
+              "objective": "Split data into training and test sets, use random_state and stratify, and explain why we never evaluate on training data.",
+              "explanation": "If a teacher gives you the exact exam questions to practise, your score tells us nothing about what you learned. Models are the same: we hide a test set and only use it at the end.\n\ntrain_test_split(X, y, test_size=0.2, random_state=42) keeps 80% for training. random_state makes the split reproducible. For classification, stratify=y keeps the same class balance in both sets, which matters when one class is rare (e.g. 7% readmissions).",
+              "guided_example": "import pandas as pd\nfrom sklearn.model_selection import train_test_split\n\ndf = pd.DataFrame({'x': range(10), 'y': [0, 0, 0, 0, 0, 0, 0, 1, 1, 1]})\nX, y = df[['x']], df['y']\nX_train, X_test, y_train, y_test = train_test_split(\n    X, y, test_size=0.3, random_state=42, stratify=y)\nprint(len(X_train), len(X_test))\nprint(y_train.mean(), y_test.mean())   # similar class balance thanks to stratify",
+              "practice_task": "Split a Healthcare dataset 80/20 with and without stratify. Compare the readmission rate in each test set.",
+              "reflection": "Which steps must happen before the split, and which must happen after?",
+              "skills": [
+                "Model evaluation",
+                "scikit-learn"
+              ]
+            }
+          ],
+          "exercises": [
+            "Use 5-fold cross_val_score on a Linear Regression and compare it with a single train/test split."
+          ],
+          "resources": [
+            {
+              "title": "train_test_split reference",
+              "url": "https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.train_test_split.html"
+            },
+            {
+              "title": "scikit-learn: Cross-validation",
+              "url": "https://scikit-learn.org/stable/modules/cross_validation.html"
+            }
+          ],
+          "outcomes": [
+            "Split data into training and test sets, use random_state and stratify, and explain why we never evaluate on training data."
+          ]
+        },
+        {
+          "id": "ml-06",
+          "module": "Linear Regression",
+          "lessons": [
+            {
+              "id": "ml-06-01",
+              "title": "Linear Regression",
+              "duration_min": 50,
+              "objective": "Train a Linear Regression, interpret coefficients and evaluate with MAE, RMSE and R².",
+              "explanation": "Linear Regression draws the best straight line (or plane) through your data: y = b0 + b1·x1 + b2·x2 + … 'Best' means it minimises the squared errors between predictions and actual values.\n\nEach coefficient tells you how much y changes when that feature increases by 1, holding the others constant.\n\nEvaluate with:\n• MAE: average absolute error, in the target's units. Easy to explain.\n• RMSE: punishes big errors more.\n• R²: share of variance explained (1 = perfect, 0 = no better than predicting the mean).",
+              "guided_example": "import numpy as np\nfrom sklearn.datasets import make_regression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.linear_model import LinearRegression\nfrom sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score\n\nX, y = make_regression(n_samples=300, n_features=3, noise=15, random_state=0)\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=0)\n\nmodel = LinearRegression().fit(X_train, y_train)\npred = model.predict(X_test)\nprint('coefficients:', model.coef_.round(2))\nprint('MAE :', round(mean_absolute_error(y_test, pred), 2))\nprint('RMSE:', round(np.sqrt(mean_squared_error(y_test, pred)), 2))\nprint('R2  :', round(r2_score(y_test, pred), 3))",
+              "practice_task": "Predict `yield_kg_per_acre` in a cleaned Agriculture dataset. Report MAE, RMSE and R², and interpret the coefficient of `fertilizer_kg_per_acre`.",
+              "reflection": "A model has R² = 0.95 on training data and 0.40 on test data. What is happening?",
+              "skills": [
+                "Regression",
+                "Model evaluation"
+              ]
+            }
+          ],
+          "exercises": [
+            "Plot predicted vs actual values and residuals. Do the residuals look random?"
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Ordinary Least Squares",
+              "url": "https://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares"
+            }
+          ],
+          "outcomes": [
+            "Train a Linear Regression, interpret coefficients and evaluate with MAE, RMSE and R²."
+          ]
+        },
+        {
+          "id": "ml-07",
+          "module": "Overfitting",
+          "lessons": [
+            {
+              "id": "ml-07-01",
+              "title": "Overfitting & Underfitting",
+              "duration_min": 40,
+              "objective": "Recognise overfitting and underfitting from train vs test scores and explain the bias-variance trade-off.",
+              "explanation": "Overfitting is like a student who memorises past papers word for word: perfect on familiar questions, lost on new ones. The model learns noise instead of the pattern. Sign: great train score, much worse test score.\n\nUnderfitting is a student who barely studied: poor everywhere. The model is too simple.\n\nThe sweet spot balances bias (too simple) and variance (too sensitive). Fixes for overfitting: more data, fewer/simpler features, regularisation (Ridge, Lasso), cross-validation.",
+              "guided_example": "import numpy as np\nfrom sklearn.preprocessing import PolynomialFeatures\nfrom sklearn.linear_model import LinearRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.model_selection import train_test_split\n\nrng = np.random.default_rng(0)\nX = np.sort(rng.uniform(0, 1, 40)).reshape(-1, 1)\ny = np.sin(2 * np.pi * X).ravel() + rng.normal(0, 0.2, 40)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=0)\n\nfor degree in [1, 4, 15]:\n    m = make_pipeline(PolynomialFeatures(degree), LinearRegression()).fit(X_tr, y_tr)\n    print(degree, 'train R2:', round(m.score(X_tr, y_tr), 2), ' test R2:', round(m.score(X_te, y_te), 2))\n# Which degree underfits? Which overfits?",
+              "practice_task": "Repeat the example with degrees 1 to 15 and plot train and test R² on one chart. Identify the best degree.",
+              "reflection": "Describe overfitting using an example from your own life.",
+              "skills": [
+                "Model evaluation",
+                "Bias-variance"
+              ]
+            }
+          ],
+          "exercises": [
+            "Plot a learning curve (sklearn.model_selection.learning_curve) for one of your models."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Underfitting vs. Overfitting",
+              "url": "https://scikit-learn.org/stable/auto_examples/model_selection/plot_underfitting_overfitting.html"
+            }
+          ],
+          "outcomes": [
+            "Recognise overfitting and underfitting from train vs test scores and explain the bias-variance trade-off."
+          ]
+        },
+        {
+          "id": "ml-08",
+          "module": "Ridge Regression",
+          "lessons": [
+            {
+              "id": "ml-08-01",
+              "title": "Ridge Regression (L2)",
+              "duration_min": 40,
+              "objective": "Use Ridge to reduce overfitting and tune alpha.",
+              "explanation": "Ridge adds a penalty for large coefficients: loss = errors² + α·Σ(coef²). It is like telling the model 'explain the data, but keep your weights modest'. Coefficients shrink towards zero but never reach exactly zero.\n\nα (alpha) controls the strength: α = 0 is plain Linear Regression; large α makes a very simple model. Always scale features first, because the penalty treats every coefficient equally. Tune α with cross-validation (RidgeCV).",
+              "guided_example": "from sklearn.datasets import make_regression\nfrom sklearn.linear_model import Ridge, LinearRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import StandardScaler\n\n# Few rows, many features: a recipe for overfitting\nX, y = make_regression(n_samples=60, n_features=40, n_informative=5, noise=30, random_state=0)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, random_state=0)\n\nfor name, model in [('Linear', LinearRegression()), ('Ridge a=10', Ridge(alpha=10))]:\n    pipe = make_pipeline(StandardScaler(), model).fit(X_tr, y_tr)\n    print(name, 'train', round(pipe.score(X_tr, y_tr), 2), 'test', round(pipe.score(X_te, y_te), 2))",
+              "practice_task": "Use RidgeCV(alphas=[0.01, 0.1, 1, 10, 100]) on an Education dataset. Which alpha is chosen, and how does test R² compare with plain Linear Regression?",
+              "reflection": "Why must features be scaled before Ridge?",
+              "skills": [
+                "Regularisation",
+                "Regression"
+              ]
+            }
+          ],
+          "exercises": [
+            "Plot how each coefficient shrinks as alpha increases from 0.01 to 1000 (log scale)."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Ridge regression",
+              "url": "https://scikit-learn.org/stable/modules/linear_model.html#ridge-regression-and-classification"
+            }
+          ],
+          "outcomes": [
+            "Use Ridge to reduce overfitting and tune alpha."
+          ]
+        },
+        {
+          "id": "ml-09",
+          "module": "Lasso Regression",
+          "lessons": [
+            {
+              "id": "ml-09-01",
+              "title": "Lasso Regression (L1)",
+              "duration_min": 40,
+              "objective": "Use Lasso for regularisation and automatic feature selection.",
+              "explanation": "Lasso penalises the absolute size of coefficients: loss = errors² + α·Σ|coef|. Unlike Ridge, Lasso can push coefficients to exactly zero, which removes useless features. That makes it a built-in feature selector and gives simpler, more explainable models.\n\nRidge vs Lasso: Ridge when most features matter a bit; Lasso when you suspect only a few matter. ElasticNet mixes both.",
+              "guided_example": "from sklearn.datasets import make_regression\nfrom sklearn.linear_model import Lasso\nfrom sklearn.preprocessing import StandardScaler\n\n# 20 features but only 5 are truly informative\nX, y = make_regression(n_samples=200, n_features=20, n_informative=5, noise=10, random_state=0)\nX = StandardScaler().fit_transform(X)\nlasso = Lasso(alpha=3.0).fit(X, y)\nprint('non-zero coefficients:', (lasso.coef_ != 0).sum())\nprint(lasso.coef_.round(1))   # how many survived? Does it match the 5 informative ones?",
+              "practice_task": "Fit LassoCV on a one-hot-encoded Agriculture dataset. List the features Lasso dropped and explain whether that makes sense.",
+              "reflection": "When would you prefer Lasso over Ridge in a real project?",
+              "skills": [
+                "Regularisation",
+                "Feature selection"
+              ]
+            }
+          ],
+          "exercises": [
+            "Compare Linear, Ridge and Lasso test RMSE on the same split in one table."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Lasso",
+              "url": "https://scikit-learn.org/stable/modules/linear_model.html#lasso"
+            }
+          ],
+          "outcomes": [
+            "Use Lasso for regularisation and automatic feature selection."
+          ]
+        },
+        {
+          "id": "ml-10",
+          "module": "Logistic Regression",
+          "lessons": [
+            {
+              "id": "ml-10-01",
+              "title": "Logistic Regression for Classification",
+              "duration_min": 50,
+              "objective": "Train a Logistic Regression classifier and evaluate it with a confusion matrix, precision, recall and F1.",
+              "explanation": "Despite its name, Logistic Regression is a classifier. It computes a linear score, then squeezes it through the sigmoid function into a probability between 0 and 1. If probability ≥ 0.5 → class 1.\n\nAccuracy can lie: if only 7% of patients are readmitted, predicting 'never' gets 93% accuracy and is useless. Use:\n• Precision: of those we flagged, how many were right?\n• Recall: of the real positives, how many did we catch?\n• F1: balance of the two.\nThe confusion matrix shows all four outcomes (TP, FP, TN, FN).",
+              "guided_example": "from sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import classification_report, confusion_matrix\n\nX, y = make_classification(n_samples=1000, weights=[0.9, 0.1], random_state=0)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, stratify=y, random_state=0)\n\nclf = LogisticRegression(max_iter=1000).fit(X_tr, y_tr)\npred = clf.predict(X_te)\nprint(confusion_matrix(y_te, pred))\nprint(classification_report(y_te, pred))\nprint(clf.predict_proba(X_te[:3]).round(2))   # probabilities, not just labels",
+              "practice_task": "Predict `defaulted` in a Finance dataset. Report the confusion matrix and recall, then retrain with class_weight='balanced' and compare.",
+              "reflection": "For loan defaults, which is worse: a false positive or a false negative? How does that change the metric you care about?",
+              "skills": [
+                "Classification",
+                "Model evaluation"
+              ]
+            }
+          ],
+          "exercises": [
+            "Plot the ROC curve and compute AUC with sklearn.metrics.RocCurveDisplay."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Logistic regression",
+              "url": "https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression"
+            },
+            {
+              "title": "scikit-learn: Classification metrics",
+              "url": "https://scikit-learn.org/stable/modules/model_evaluation.html#classification-metrics"
+            }
+          ],
+          "outcomes": [
+            "Train a Logistic Regression classifier and evaluate it with a confusion matrix, precision, recall and F1."
+          ]
+        },
+        {
+          "id": "ml-11",
+          "module": "Mini Project",
+          "lessons": [
+            {
+              "id": "ml-11-01",
+              "title": "End-to-End Mini Project",
+              "duration_min": 180,
+              "objective": "Complete a full ML project from messy data to a documented, evaluated model, and get it reviewed.",
+              "explanation": "Time to put it all together. A good project notebook reads like a short report:\n1. Problem statement & target\n2. Data loading and first look (shape, dtypes, head)\n3. Cleaning: missing values, duplicates, outliers, messy categories\n4. EDA with labelled charts and written insights\n5. Encoding & scaling inside a Pipeline\n6. Train/test split (before fitting any transformer!)\n7. Baseline model, then at least one improved model\n8. Evaluation with the right metrics\n9. Conclusions, limitations and next steps\nMarkdown cells between code cells are where you show understanding.",
+              "guided_example": "from sklearn.compose import ColumnTransformer\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import OneHotEncoder, StandardScaler\nfrom sklearn.linear_model import LogisticRegression\n\nnum_cols = ['age', 'credit_score']           # adapt to your dataset\ncat_cols = ['employment_status', 'gender']\n\npreprocess = ColumnTransformer([\n    ('num', Pipeline([('impute', SimpleImputer(strategy='median')),\n                      ('scale', StandardScaler())]), num_cols),\n    ('cat', Pipeline([('impute', SimpleImputer(strategy='most_frequent')),\n                      ('onehot', OneHotEncoder(handle_unknown='ignore'))]), cat_cols),\n])\nmodel = Pipeline([('prep', preprocess), ('clf', LogisticRegression(max_iter=1000))])\n# model.fit(X_train, y_train); model.score(X_test, y_test)",
+              "practice_task": "Generate an Advanced dataset in any domain. Build the full project in a notebook following the 9 steps, then upload it to the Notebook Reviewer and aim for 80+.",
+              "reflection": "What was the hardest step, and what would you do differently with more time or data?",
+              "skills": [
+                "End-to-end ML",
+                "Pipelines",
+                "Communication"
+              ]
+            }
+          ],
+          "exercises": [
+            "Write a one-paragraph executive summary of your project for a non-technical manager."
+          ],
+          "resources": [
+            {
+              "title": "scikit-learn: Pipelines and composite estimators",
+              "url": "https://scikit-learn.org/stable/modules/compose.html"
+            }
+          ],
+          "outcomes": [
+            "Complete a full ML project from messy data to a documented, evaluated model, and get it reviewed."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deep_learning",
+      "title": "Deep Learning",
+      "icon": "🧠",
+      "level": "Advanced",
+      "estimated_hours": 35,
+      "prerequisites": [
+        "machine_learning"
+      ],
+      "description": "Understand neural networks from the neuron up, train them with Keras, and apply them to images and text.",
+      "outcomes": [
+        "Explain neurons, activation functions, loss and gradient descent",
+        "Build, train and evaluate neural networks with Keras",
+        "Describe how CNNs process images and how embeddings represent text"
+      ],
+      "modules": [
+        {
+          "id": "dl-01",
+          "module": "Neural Network Foundations",
+          "lessons": [
+            {
+              "id": "dl-01-01",
+              "title": "From Neurons to Networks",
+              "duration_min": 45,
+              "objective": "Explain neurons, weights, activation functions and layers.",
+              "explanation": "A neuron computes a weighted sum of its inputs plus a bias, then applies an activation function (ReLU, sigmoid). Stack neurons into layers and layers into a network, and it can learn non-linear patterns that Logistic Regression cannot. Logistic Regression is actually a one-neuron network with a sigmoid!",
+              "guided_example": "import numpy as np\nx = np.array([0.5, 0.8])      # inputs\nw = np.array([0.4, -0.6])     # weights\nb = 0.1                       # bias\nz = x @ w + b\nrelu = max(0, z)\nsigmoid = 1 / (1 + np.exp(-z))\nprint(z, relu, sigmoid)",
+              "practice_task": "Change the weights so the neuron's sigmoid output is above 0.7. What did you have to do?",
+              "reflection": "Why do we need non-linear activation functions?",
+              "skills": [
+                "Deep learning",
+                "Neural networks"
+              ]
+            },
+            {
+              "id": "dl-01-02",
+              "title": "Training: Loss, Gradient Descent and Backpropagation",
+              "duration_min": 50,
+              "objective": "Describe how networks learn by minimising a loss with gradient descent.",
+              "explanation": "Training is guess → measure the error (loss) → adjust the weights slightly in the direction that reduces the error → repeat. Gradient descent takes those steps; the learning rate sets their size. Backpropagation efficiently computes how much each weight contributed to the error.",
+              "guided_example": "# Gradient descent on y = w * x, true w = 3\nx, y = 2.0, 6.0\nw, lr = 0.0, 0.1\nfor step in range(10):\n    pred = w * x\n    grad = 2 * (pred - y) * x     # derivative of squared error\n    w -= lr * grad\n    print(step, round(w, 3))",
+              "practice_task": "Try learning rates 0.01, 0.1 and 0.3. What happens with each?",
+              "reflection": "Explain gradient descent using the analogy of walking down a hill in fog.",
+              "skills": [
+                "Deep learning",
+                "Optimisation"
+              ]
+            }
+          ],
+          "exercises": [
+            "Implement one step of gradient descent for a two-weight model by hand."
+          ],
+          "resources": [
+            {
+              "title": "TensorFlow: Beginner quickstart",
+              "url": "https://www.tensorflow.org/tutorials/quickstart/beginner"
+            }
+          ],
+          "outcomes": [
+            "Explain neurons, weights, activation functions and layers.",
+            "Describe how networks learn by minimising a loss with gradient descent."
+          ]
+        },
+        {
+          "id": "dl-02",
+          "module": "Building Networks with Keras",
+          "lessons": [
+            {
+              "id": "dl-02-01",
+              "title": "Your First Keras Model",
+              "duration_min": 60,
+              "objective": "Build, compile, train and evaluate a dense neural network with Keras.",
+              "explanation": "Keras lets you build networks layer by layer. compile() sets the optimiser, loss and metrics. fit() trains for a number of epochs. Watch validation loss: if it rises while training loss falls, you are overfitting. Use early stopping or dropout.",
+              "guided_example": "from tensorflow import keras\nmodel = keras.Sequential([\n    keras.layers.Input(shape=(10,)),\n    keras.layers.Dense(32, activation='relu'),\n    keras.layers.Dropout(0.2),\n    keras.layers.Dense(1, activation='sigmoid'),\n])\nmodel.compile(optimizer='adam', loss='binary_crossentropy', metrics=['accuracy'])\n# model.fit(X_train, y_train, validation_split=0.2, epochs=20)",
+              "practice_task": "Train a Keras model on a scaled Finance dataset to predict default. Compare it with your Logistic Regression.",
+              "reflection": "Did the neural network beat Logistic Regression? Why might a simple model win on tabular data?",
+              "skills": [
+                "Deep learning",
+                "Keras"
+              ]
+            }
+          ],
+          "exercises": [
+            "Add EarlyStopping and plot training vs validation loss."
+          ],
+          "resources": [
+            {
+              "title": "Keras: The Sequential model",
+              "url": "https://keras.io/guides/sequential_model/"
+            }
+          ],
+          "outcomes": [
+            "Build, compile, train and evaluate a dense neural network with Keras."
+          ]
+        },
+        {
+          "id": "dl-03",
+          "module": "Images and Text",
+          "lessons": [
+            {
+              "id": "dl-03-01",
+              "title": "CNNs and Embeddings: An Overview",
+              "duration_min": 50,
+              "objective": "Describe how CNNs process images and how embeddings represent words.",
+              "explanation": "Convolutional Neural Networks slide small filters over an image to detect edges, then shapes, then objects. That's ideal for crop-disease photos or X-rays. For text, embeddings turn each word into a vector so that similar words sit close together. Transformers build on embeddings and power modern language models.",
+              "guided_example": "from tensorflow import keras\ncnn = keras.Sequential([\n    keras.layers.Input(shape=(28, 28, 1)),\n    keras.layers.Conv2D(16, 3, activation='relu'),\n    keras.layers.MaxPooling2D(),\n    keras.layers.Flatten(),\n    keras.layers.Dense(10, activation='softmax'),\n])\ncnn.summary()",
+              "practice_task": "Train the CNN on keras.datasets.mnist for 3 epochs and report test accuracy.",
+              "reflection": "Name one image problem and one text problem in your region that deep learning could help with.",
+              "skills": [
+                "Deep learning",
+                "Computer vision",
+                "NLP"
+              ]
+            }
+          ],
+          "exercises": [
+            "Fine-tune a pre-trained image model on a small custom dataset (transfer learning)."
+          ],
+          "resources": [
+            {
+              "title": "PyTorch: Learn the Basics",
+              "url": "https://pytorch.org/tutorials/beginner/basics/intro.html"
+            }
+          ],
+          "outcomes": [
+            "Describe how CNNs process images and how embeddings represent words."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ai_engineering",
+      "title": "AI Engineering",
+      "icon": "🚀",
+      "level": "Advanced",
+      "estimated_hours": 30,
+      "prerequisites": [
+        "machine_learning"
+      ],
+      "description": "Ship ML to real users: save and serve models, build apps with Streamlit, and integrate large language models responsibly.",
+      "outcomes": [
+        "Save ML pipelines and serve predictions through a Streamlit app",
+        "Call LLM APIs safely and design effective prompts",
+        "Build a minimal retrieval-augmented generation (RAG) pipeline",
+        "Evaluate models for fairness and plan post-deployment monitoring"
+      ],
+      "modules": [
+        {
+          "id": "ae-01",
+          "module": "Deploying Models",
+          "lessons": [
+            {
+              "id": "ae-01-01",
+              "title": "Saving Models and Building a Streamlit App",
+              "duration_min": 60,
+              "objective": "Persist a trained pipeline with joblib and serve predictions through a Streamlit app.",
+              "explanation": "A model in a notebook helps nobody. Save the whole Pipeline (preprocessing + model) with joblib so the exact same transformations run at prediction time. Streamlit turns a Python script into a web app in minutes, the same way this platform is built.",
+              "guided_example": "import joblib\n# after training: joblib.dump(model, 'loan_model.joblib')\n\n# app.py\nimport streamlit as st, pandas as pd, joblib\nmodel = joblib.load('loan_model.joblib')\nincome = st.number_input('Monthly income (KES)', value=40000)\ncredit = st.slider('Credit score', 300, 850, 600)\nif st.button('Predict'):\n    X = pd.DataFrame({'monthly_income_kes': [income], 'credit_score': [credit]})\n    st.metric('Default probability', f\"{model.predict_proba(X)[0, 1]:.0%}\")",
+              "practice_task": "Save your mini-project pipeline and build a Streamlit app that takes inputs and shows a prediction.",
+              "reflection": "Why save the whole pipeline instead of only the model?",
+              "skills": [
+                "MLOps",
+                "Streamlit",
+                "Deployment"
+              ]
+            }
+          ],
+          "exercises": [
+            "Deploy your app to Streamlit Community Cloud and share the link."
+          ],
+          "resources": [
+            {
+              "title": "Streamlit documentation",
+              "url": "https://docs.streamlit.io"
+            }
+          ],
+          "outcomes": [
+            "Persist a trained pipeline with joblib and serve predictions through a Streamlit app."
+          ]
+        },
+        {
+          "id": "ae-02",
+          "module": "Working with LLMs",
+          "lessons": [
+            {
+              "id": "ae-02-01",
+              "title": "Calling an LLM API and Prompt Design",
+              "duration_min": 50,
+              "objective": "Call a chat-completion API safely and write clear, structured prompts.",
+              "explanation": "LLM APIs take a list of messages (system, user, assistant) and return text. Good prompts state the role, the task, constraints and the output format. Never hard-code API keys: use environment variables or st.secrets. Validate outputs because LLMs can be confidently wrong.",
+              "guided_example": "import os\nfrom openai import OpenAI\nclient = OpenAI(api_key=os.environ['OPENAI_API_KEY'])\nresp = client.chat.completions.create(\n    model='gpt-4o-mini',\n    messages=[\n        {'role': 'system', 'content': 'You are a concise data-science tutor.'},\n        {'role': 'user', 'content': 'Explain overfitting in two sentences.'},\n    ],\n)\nprint(resp.choices[0].message.content)",
+              "practice_task": "Write a prompt that turns a model's classification_report into a plain-English summary for a manager. Test it with three reports.",
+              "reflection": "What risks come with putting an LLM in front of real users?",
+              "skills": [
+                "LLMs",
+                "Prompt engineering"
+              ]
+            },
+            {
+              "id": "ae-02-02",
+              "title": "Retrieval-Augmented Generation (RAG) Basics",
+              "duration_min": 50,
+              "objective": "Explain RAG and build a minimal retrieve-then-generate pipeline.",
+              "explanation": "LLMs don't know your private documents. RAG fixes that: split documents into chunks, embed them as vectors, retrieve the chunks most similar to the question, and pass them to the LLM as context. Answers become grounded and citable.",
+              "guided_example": "from sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.metrics.pairwise import cosine_similarity\n\ndocs = ['Ridge uses an L2 penalty.', 'Lasso can set coefficients to zero.', 'CNNs work on images.']\nvec = TfidfVectorizer().fit(docs)\nq = 'Which method removes features?'\nscores = cosine_similarity(vec.transform([q]), vec.transform(docs))[0]\nbest = docs[scores.argmax()]\nprint('Context for the LLM:', best)",
+              "practice_task": "Build a RAG helper over the lesson explanations in this course's curriculum JSON.",
+              "reflection": "How would you check that a RAG system's answers are actually correct?",
+              "skills": [
+                "LLMs",
+                "RAG"
+              ]
+            }
+          ],
+          "exercises": [
+            "Add a simple evaluation set of 10 questions with expected answers for your RAG helper."
+          ],
+          "resources": [
+            {
+              "title": "OpenAI API documentation",
+              "url": "https://platform.openai.com/docs"
+            }
+          ],
+          "outcomes": [
+            "Call a chat-completion API safely and write clear, structured prompts.",
+            "Explain RAG and build a minimal retrieve-then-generate pipeline."
+          ]
+        },
+        {
+          "id": "ae-03",
+          "module": "Responsible AI",
+          "lessons": [
+            {
+              "id": "ae-03-01",
+              "title": "Fairness, Monitoring and Ethics",
+              "duration_min": 40,
+              "objective": "Check a model for bias across groups and plan how to monitor it after deployment.",
+              "explanation": "A model with good overall accuracy can still fail one group, for example rejecting more loans from women or one county. Always disaggregate metrics by group. After deployment, data drifts (prices change, new regions join), so monitor performance and retrain when it drops.",
+              "guided_example": "from sklearn.metrics import recall_score\n# results has columns: gender, y_true, y_pred\nfor g, part in results.groupby('gender'):\n    print(g, 'recall:', round(recall_score(part['y_true'], part['y_pred']), 2))",
+              "practice_task": "Compute precision and recall by gender and county for your Finance model. Is there a gap? What would you do?",
+              "reflection": "Who could be harmed if your model is wrong, and how would you know?",
+              "skills": [
+                "Responsible AI",
+                "Model monitoring"
+              ]
+            }
+          ],
+          "exercises": [
+            "Write a one-page model card for your mini project."
+          ],
+          "resources": [
+            {
+              "title": "Google: Model Cards",
+              "url": "https://modelcards.withgoogle.com/about"
+            }
+          ],
+          "outcomes": [
+            "Check a model for bias across groups and plan how to monitor it after deployment."
+          ]
+        }
+      ]
+    }
+  ]
+}

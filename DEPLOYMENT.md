@@ -1,0 +1,140 @@
+# Deployment Guide: VS Code → GitHub → Supabase → Streamlit Cloud
+
+This takes about 20 minutes. You need a GitHub account, a Supabase account (the free tier works) and an OpenAI API key. There is no Docker or backend server.
+
+---
+
+## 1. Create the Supabase project
+
+1. Sign in at **https://supabase.com/dashboard** → **New project**.
+2. Enter a name (e.g. `ml-mentor-ai`), a strong database password, and a region close to your learners. For East Africa, a European region such as Frankfurt is usually lowest-latency.
+3. Wait until the project shows **Healthy**.
+
+## 2. Run `schema.sql`
+
+1. In the project, open **SQL Editor** → **New query**.
+2. Open [`database/schema.sql`](database/schema.sql) in VS Code, copy **all** of it, paste it in, and click **Run**.
+3. You should see "Success. No rows returned". Check **Table Editor**, which should now list:
+
+| Table | Purpose |
+|---|---|
+| `users_profile` | One row per learner, keyed by `student_id` (`MLA-2026-0001`, …) |
+| `progress` | Lesson status, confidence score and reflection per learner |
+| `notebook_reviews` | Review score, full feedback JSON and links to stored files |
+| `generated_datasets` | Dataset Lab history with links to stored CSVs |
+| `student_id_counters` | One row per year; the database uses it to hand out sequential IDs |
+
+The script also creates the function `allocate_student_id()`, turns on Row Level Security, and creates the storage buckets in step 3. It is safe to run again.
+
+> **Ran an earlier draft of the schema?** Run the `drop table …` line from the comment at the top of `schema.sql` first, then the whole script.
+
+## 3. Create the storage buckets
+
+`schema.sql` creates three **private** buckets for you. Check them under **Storage**:
+
+| Bucket | Contents | Object path |
+|---|---|---|
+| `notebooks` | Uploaded `.ipynb` files | `MLA-2026-0001/<timestamp>_<file>.ipynb` |
+| `datasets` | Generated CSVs | `MLA-2026-0001/<timestamp>_<dataset>.csv` |
+| `reports` | Notebook review reports (Markdown) | `MLA-2026-0001/<timestamp>_<file>_review.md` |
+
+If any bucket is missing, go to **Storage → New bucket**, enter the exact name above, leave **Public bucket off**, and click **Create**. No policies are needed, because the app uses the server-side secret key.
+
+## 4. Set the secrets
+
+### 4.1 Copy your credentials
+- **Project URL**: the project's **Connect** dialog or **Settings → Data API**, e.g. `https://abcdefghijklmnop.supabase.co`.
+- **Secret key**: **Settings → API Keys** → **secret** key (`sb_secret_…`). On older projects you can use the legacy `service_role` key instead.
+- **OpenAI key**: https://platform.openai.com/api-keys
+
+> 🔐 Use the **secret** key, never the publishable/anon key. The app calls Supabase only from the Streamlit server, so the key never reaches the browser. RLS is on with no public policies, so the public key can access nothing.
+
+### 4.2 Run locally in VS Code
+```bash
+git clone https://github.com/<you>/ml-mentor-ai.git      # or open the folder you already have
+cd ml-mentor-ai
+python -m venv .venv
+.venv\Scripts\activate                                    # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+copy .streamlit\secrets.toml.example .streamlit\secrets.toml   # macOS/Linux: cp
+```
+Edit `.streamlit/secrets.toml`:
+```toml
+OPENAI_API_KEY = "sk-..."
+SUPABASE_URL   = "https://abcdefghijklmnop.supabase.co"
+SUPABASE_KEY   = "sb_secret_..."
+# OPENAI_MODEL = "gpt-4o-mini"
+```
+Then run the app with `streamlit run app.py`, or in VS Code use **Run and Debug → "Run ML Mentor AI (Streamlit)"**. Run the tests with `pytest`, or use VS Code's **Testing** panel.
+
+Check that neither the yellow **Demo mode** banner nor the blue **Offline AI** banner appears. If one does, the matching secret is missing.
+
+Optional live check against your project (it creates and then deletes a test learner):
+```bash
+set RUN_LIVE_SUPABASE_TESTS=1         # macOS/Linux: export RUN_LIVE_SUPABASE_TESTS=1
+set SUPABASE_URL=https://...           # and SUPABASE_KEY=...
+pytest tests/test_supabase.py -k live
+```
+
+## 5. Push to GitHub
+
+```bash
+git init
+git add .
+git status          # .streamlit/secrets.toml must NOT be listed (.gitignore excludes it)
+git commit -m "ML Mentor AI V1"
+git branch -M main
+git remote add origin https://github.com/<you>/ml-mentor-ai.git
+git push -u origin main
+```
+
+## 6. Deploy on Streamlit Cloud
+
+1. Go to **https://share.streamlit.io** → **Create app** → deploy from GitHub.
+2. Choose your repository, branch `main`, and main file path **`app.py`** (or `ml_mentor_ai/app.py` if the project is in a sub-folder).
+3. Open **Advanced settings**:
+   - **Python version:** 3.12 (3.11 also works).
+   - **Secrets:** paste the same lines as your local `secrets.toml`.
+4. Click **Deploy**. The first build installs `requirements.txt` and takes a few minutes.
+5. **Restrict access (recommended for V1):** under **App → Settings → Sharing**, make the app private and invite your cohort by email. V1 has no login, and sequential Student IDs are easy to guess.
+
+The app reads `.streamlit/config.toml` (theme and a 5 MB upload limit) automatically. You can change secrets later under **App → Settings → Secrets**, and the app restarts.
+
+## 7. Verification checklist
+
+- [ ] The app opens on the onboarding page with **no** yellow "Demo mode" banner.
+- [ ] Onboarding: name → goal → experience → 12-question readiness check → results with a recommended path → Student ID `MLA-<year>-0001`.
+- [ ] Supabase **Table Editor → users_profile** shows that learner with `readiness` filled in, and `student_id_counters` shows the current year.
+- [ ] A second learner gets `MLA-<year>-0002`.
+- [ ] **AI Instructor:** the header shows path › module › lesson; the first reply asks you a question before explaining; there is no blue "Offline AI" banner.
+- [ ] **Learning Paths:** marking a lesson complete adds a `progress` row.
+- [ ] **Dataset Lab:** generating a dataset shows learning objectives, adds a `generated_datasets` row, and adds a CSV under **Storage → datasets → MLA-…/**.
+- [ ] **Notebook Review:** uploading `assets/sample_notebook.ipynb` shows the Step 1 static analysis (12/12 workflow steps); **Get feedback** adds a `notebook_reviews` row and files in the `notebooks` and `reports` buckets.
+- [ ] **My Progress:** charts render and badges update.
+- [ ] **Switch learner** → "I have a Student ID" → your ID restores your progress.
+
+---
+
+## Maintenance
+
+| Task | How |
+|---|---|
+| Rotate keys | Create a new secret key in Supabase → update Streamlit **Secrets** → delete the old key |
+| Learner lost their Student ID | Table Editor → `users_profile` → filter by `student_name` → read `student_id` |
+| Delete a learner | Learner: **My Progress → Learning settings & data**. Admin: delete their `users_profile` row (the cascade removes the rest) and their `MLA-…` folder in each bucket |
+| Back up | **Database → Backups** (paid plans) or `pg_dump` with the connection string |
+| Free-tier pausing | Free Supabase projects pause when inactive; resume them from the dashboard |
+| OpenAI spend | Set a monthly limit in the OpenAI dashboard |
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Yellow **Demo mode** banner | `SUPABASE_URL`/`SUPABASE_KEY` missing or misspelled in secrets |
+| "Couldn't reach the learning database (APIError)" | `schema.sql` not run, or the publishable/anon key was used instead of the secret key |
+| "…(ConnectError / ProxyError)" | Project paused or wrong URL |
+| `permission denied for function allocate_student_id` | You used the anon key; switch to the secret/service_role key |
+| `Invalid JWT` with an `sb_secret_` key | Run `pip install -U supabase`; if it persists, use the legacy `service_role` key |
+| Blue **Offline AI** banner | `OPENAI_API_KEY` missing or invalid |
+| `RateLimitError` / `insufficient_quota` | Add billing or raise limits on your OpenAI account |
+| `ModuleNotFoundError` on Streamlit Cloud | `requirements.txt` must be next to `app.py` |

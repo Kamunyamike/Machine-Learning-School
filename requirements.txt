@@ -1,0 +1,8 @@
+# Runtime dependencies (Streamlit Cloud installs these automatically)
+streamlit>=1.50,<2
+supabase>=2.10,<3
+openai>=1.40,<4
+pandas>=2.1
+numpy>=1.26
+plotly>=5.20
+nbformat>=5.9

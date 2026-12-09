@@ -1,0 +1,3 @@
+# Local development & testing (not needed on Streamlit Cloud)
+-r requirements.txt
+pytest>=8.0

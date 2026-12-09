@@ -1,0 +1,284 @@
+"""Data access for ML Mentor AI. The only module that talks to Supabase.
+
+Identity
+--------
+Every learner gets a sequential ``student_id`` of the form ``MLA-YYYY-NNNN``
+(e.g. ``MLA-2026-0001``) during onboarding. The database allocates it
+atomically (``allocate_student_id()`` column default in schema.sql), so two
+learners onboarding at the same moment can never receive the same ID. It is the
+key for every table, storage path and internal reference. ``student_name`` is
+display-only and does not need to be unique.
+
+Every function returns plain dicts/lists so pages and services never see the
+SDK. Backend failures are raised as ``DatabaseError`` with a learner-friendly
+message.
+
+Tables: users_profile, progress, notebook_reviews, generated_datasets
+Buckets: notebooks, datasets, reports (all private)
+"""
+
+from __future__ import annotations
+
+import functools
+import re
+from datetime import datetime, timezone
+from typing import Any, Callable, TypeVar
+
+from database.supabase_client import get_client
+
+LEVELS = ["Beginner", "Intermediate", "Advanced"]
+STATUSES = ("in_progress", "completed")
+BUCKET_NOTEBOOKS = "notebooks"
+BUCKET_DATASETS = "datasets"
+BUCKET_REPORTS = "reports"
+
+STUDENT_ID_RE = re.compile(r"^MLA-(\d{4})-(\d{4,})$")
+_LOOSE_ID_RE = re.compile(r"^MLA-?(\d{4})-?(\d{1,7})$")
+NAME_RE = re.compile(r"^[^\W\d_](?:[^\W\d_]|[ '\-.])*$", re.UNICODE)
+PROFILE_FIELDS = ("student_name", "goal", "level", "learning_path", "recommended_path", "readiness")
+
+T = TypeVar("T")
+
+
+class DatabaseError(RuntimeError):
+    """A Supabase / storage call failed. ``str(exc)`` is safe to show learners."""
+
+
+def _db_call(fn: Callable[..., T]) -> Callable[..., T]:
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> T:
+        """Run the wrapped call, converting backend errors to DatabaseError."""
+        try:
+            return fn(*args, **kwargs)
+        except (ValueError, TypeError, DatabaseError):  # bad input / programming errors: surface as-is
+            raise
+        except Exception as exc:  # network, PostgREST, storage...
+            raise DatabaseError(
+                f"Couldn't reach the learning database ({type(exc).__name__}). "
+                "Please try again in a moment.") from exc
+    return wrapper
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# ---------------------------------------------------------------------------
+# Student IDs, display names, storage keys
+# ---------------------------------------------------------------------------
+
+def format_student_id(year: int, number: int) -> str:
+    """``format_student_id(2026, 1)`` → ``MLA-2026-0001`` (matches allocate_student_id())."""
+    return f"MLA-{year:04d}-{number:04d}"
+
+
+def normalize_student_id(raw: str) -> str:
+    """Accept ``mla 2026 0001`` / ``MLA20260001`` / ``MLA-2026-1``; return ``MLA-2026-0001``."""
+    compact = re.sub(r"\s+", "", (raw or "")).upper()
+    m = _LOOSE_ID_RE.match(compact)
+    if not m or int(m.group(2)) == 0:
+        raise ValueError("Student IDs look like MLA-2026-0001. Please check and try again.")
+    return format_student_id(int(m.group(1)), int(m.group(2)))
+
+
+def is_valid_student_id(value: str) -> bool:
+    """True for canonical IDs such as ``MLA-2026-0001``."""
+    return bool(STUDENT_ID_RE.match(value or ""))
+
+
+def clean_display_name(name: str) -> str:
+    """Validate a display name. Raises ValueError with a friendly message."""
+    name = " ".join((name or "").split())
+    if len(name) < 2:
+        raise ValueError("Please enter your name (at least 2 characters).")
+    if len(name) > 60:
+        raise ValueError("Please use a shorter name (60 characters max).")
+    if not NAME_RE.match(name):
+        raise ValueError("Names can contain letters, spaces, apostrophes, hyphens and dots.")
+    if name.islower() or name.isupper():  # "amina otieno" / "AMINA OTIENO" → "Amina Otieno"
+        name = name.title()
+    return name
+
+
+def safe_filename(filename: str) -> str:
+    """Make a user-supplied file name safe for storage keys."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", filename or "file").strip("._")
+    return cleaned[:120] or "file"
+
+
+def storage_key(student_id: str, filename: str) -> str:
+    """``MLA-2026-0001/20261209T101500123456Z_notebook.ipynb``."""
+    if not is_valid_student_id(student_id):
+        raise ValueError(f"Invalid student_id: {student_id!r}")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return f"{student_id}/{stamp}_{safe_filename(filename)}"
+
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+
+@_db_call
+def get_profile(student_id: str) -> dict[str, Any] | None:
+    """Fetch a learner by Student ID (loose formats accepted), or None."""
+    sid = normalize_student_id(student_id)
+    res = (get_client().table("users_profile").select("*")
+           .eq("student_id", sid).limit(1).execute())
+    return res.data[0] if res.data else None
+
+
+@_db_call
+def create_profile(student_name: str, goal: str, level: str = "Beginner",
+                   learning_path: str | None = None, recommended_path: str | None = None,
+                   readiness: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create a learner. The database assigns the next student_id (MLA-YYYY-NNNN)."""
+    name = clean_display_name(student_name)
+    if not goal or not goal.strip():
+        raise ValueError("Please choose a learning goal.")
+    if level not in LEVELS:
+        raise ValueError(f"Level must be one of {LEVELS}.")
+    row = {"student_name": name, "goal": goal.strip(), "level": level,
+           "learning_path": learning_path, "recommended_path": recommended_path,
+           "readiness": readiness}
+    # student_id is omitted on purpose: its column default allocates the next number.
+    return get_client().table("users_profile").insert(row).execute().data[0]
+
+
+@_db_call
+def update_profile(student_id: str, /, **fields: Any) -> dict[str, Any] | None:
+    """Update profile fields (name, goal, level, paths, readiness). student_id is immutable."""
+    allowed = {k: v for k, v in fields.items() if k in PROFILE_FIELDS}
+    if "level" in allowed and allowed["level"] not in LEVELS:
+        raise ValueError(f"Unknown level: {allowed['level']}")
+    if "student_name" in allowed:
+        allowed["student_name"] = clean_display_name(allowed["student_name"])
+    if not allowed:
+        return get_profile(student_id)
+    allowed["updated_at"] = _now()
+    res = (get_client().table("users_profile").update(allowed)
+           .eq("student_id", student_id).execute())
+    return res.data[0] if res.data else None
+
+
+@_db_call
+def delete_profile(student_id: str) -> None:
+    """Delete a learner, all their rows (cascade) and their stored files."""
+    client = get_client()
+    keys: dict[str, list[str]] = {BUCKET_NOTEBOOKS: [], BUCKET_REPORTS: [], BUCKET_DATASETS: []}
+    for r in get_reviews(student_id):
+        if r.get("notebook_path"):
+            keys[BUCKET_NOTEBOOKS].append(r["notebook_path"])
+        if r.get("report_path"):
+            keys[BUCKET_REPORTS].append(r["report_path"])
+    for d in get_datasets(student_id):
+        if d.get("storage_path"):
+            keys[BUCKET_DATASETS].append(d["storage_path"])
+    for bucket, paths in keys.items():
+        if paths:
+            client.storage.from_(bucket).remove(paths)
+    client.table("users_profile").delete().eq("student_id", student_id).execute()
+
+
+# ---------------------------------------------------------------------------
+# Progress
+# ---------------------------------------------------------------------------
+
+@_db_call
+def upsert_progress(student_id: str, path: str, lesson: str, status: str,
+                    score: int | None = None, reflection: str | None = None) -> dict[str, Any]:
+    """Insert or update one (student, lesson) row. None fields are left unchanged."""
+    if status not in STATUSES:
+        raise ValueError(f"Invalid status: {status}")
+    row: dict[str, Any] = {"student_id": student_id, "path": path, "lesson": lesson,
+                           "status": status, "updated_at": _now()}
+    if score is not None:
+        row["score"] = max(0, min(100, int(score)))
+    if reflection is not None:
+        row["reflection"] = reflection
+    res = (get_client().table("progress")
+           .upsert(row, on_conflict="student_id,lesson").execute())
+    return res.data[0]
+
+
+@_db_call
+def get_progress(student_id: str) -> list[dict[str, Any]]:
+    """All lesson-progress rows for a learner, oldest update first."""
+    res = (get_client().table("progress").select("*")
+           .eq("student_id", student_id).order("updated_at").execute())
+    return res.data
+
+
+# ---------------------------------------------------------------------------
+# Notebook reviews (+ Storage)
+# ---------------------------------------------------------------------------
+
+@_db_call
+def save_review(student_id: str, filename: str, score: int, feedback: dict[str, Any],
+                notebook_bytes: bytes | None = None, report_text: str | None = None) -> dict[str, Any]:
+    """Upload the notebook and report to Storage, then record the review."""
+    client = get_client()
+    notebook_path = report_path = None
+    if notebook_bytes is not None:
+        notebook_path = storage_key(student_id, filename)
+        client.storage.from_(BUCKET_NOTEBOOKS).upload(
+            notebook_path, notebook_bytes,
+            {"content-type": "application/x-ipynb+json", "upsert": "true"})
+    if report_text is not None:
+        stem = filename.rsplit(".", 1)[0]
+        report_path = storage_key(student_id, f"{stem}_review.md")
+        client.storage.from_(BUCKET_REPORTS).upload(
+            report_path, report_text.encode("utf-8"),
+            {"content-type": "text/markdown; charset=utf-8", "upsert": "true"})
+    row = {"student_id": student_id, "filename": filename,
+           "score": max(0, min(100, int(score))), "feedback": feedback,
+           "notebook_path": notebook_path, "report_path": report_path}
+    return client.table("notebook_reviews").insert(row).execute().data[0]
+
+
+@_db_call
+def get_reviews(student_id: str, limit: int | None = None) -> list[dict[str, Any]]:
+    """Notebook reviews for a learner, newest first (optionally limited)."""
+    q = (get_client().table("notebook_reviews").select("*")
+         .eq("student_id", student_id).order("created_at", desc=True))
+    if limit:
+        q = q.limit(limit)
+    return q.execute().data
+
+
+# ---------------------------------------------------------------------------
+# Generated datasets (+ Storage)
+# ---------------------------------------------------------------------------
+
+@_db_call
+def save_dataset(student_id: str, domain: str, difficulty: str, rows: int,
+                 dataset_name: str, csv_bytes: bytes | None = None) -> dict[str, Any]:
+    """Upload a generated CSV to the 'datasets' bucket and record it."""
+    client = get_client()
+    storage_path = None
+    if csv_bytes is not None:
+        storage_path = storage_key(student_id, dataset_name)
+        client.storage.from_(BUCKET_DATASETS).upload(
+            storage_path, csv_bytes, {"content-type": "text/csv; charset=utf-8", "upsert": "true"})
+    row = {"student_id": student_id, "domain": domain, "difficulty": difficulty,
+           "rows": int(rows), "dataset_name": dataset_name, "storage_path": storage_path}
+    return client.table("generated_datasets").insert(row).execute().data[0]
+
+
+@_db_call
+def get_datasets(student_id: str) -> list[dict[str, Any]]:
+    """Generated datasets for a learner, newest first."""
+    res = (get_client().table("generated_datasets").select("*")
+           .eq("student_id", student_id).order("created_at", desc=True).execute())
+    return res.data
+
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+
+@_db_call
+def download_file(bucket: str, path: str) -> bytes:
+    """Download a stored object's bytes from one of the app's private buckets."""
+    if bucket not in (BUCKET_NOTEBOOKS, BUCKET_DATASETS, BUCKET_REPORTS):
+        raise ValueError(f"Unknown bucket: {bucket}")
+    return get_client().storage.from_(bucket).download(path)

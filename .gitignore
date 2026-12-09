@@ -1,0 +1,19 @@
+# Secrets: never commit
+.streamlit/secrets.toml
+.env
+
+# Scratch folders (files are stored in Supabase Storage, not here)
+uploads/*
+!uploads/.gitkeep
+!uploads/README.md
+generated_datasets/*
+!generated_datasets/.gitkeep
+!generated_datasets/README.md
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.ipynb_checkpoints/
