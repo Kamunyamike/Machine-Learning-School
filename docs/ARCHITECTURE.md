@@ -368,6 +368,10 @@ sequenceDiagram
   - every table and bucket;
   - OpenAI.
   It produces a copyable report with no secrets. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+* **Startup schema validation** (`components/schema_guard.py`, cached 60 s per project):
+  - **Required tables** (`models.REQUIRED_TABLES`): if one is missing, the app shows a "Database setup required" page instead of failing at runtime.
+  - **Feature tables** (`models.FEATURE_TABLES`, currently `uploaded_datasets`): if one is missing, only its feature is disabled. `get_uploads()` returns `[]`, and saving raises a clear `DatabaseError`.
+* **Schema Consistency Check** (`database/schema_consistency.py`, `python -m database.schema_consistency`): statically compares `schema.sql` with the data-layer code. It covers tables, the columns used in filters, orders, upserts, inserts and updates, `rpc()` functions, buckets and the in-memory store. It runs in the test suite, so drift between the repository's schema and code fails CI.
 
 ---
 

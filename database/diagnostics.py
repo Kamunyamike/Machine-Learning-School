@@ -166,8 +166,11 @@ def check_tables(client: Any) -> list[Check]:
         except Exception as exc:
             info = _describe(exc)
             if info.category == "missing_table":
-                out.append(Check("Tables", table, FAIL, f"Missing: table public.{table} does not exist.",
-                                 SCHEMA_FIX))
+                effect = (f" The {models.FEATURE_TABLES[table]} is disabled until it exists; the rest of "
+                          "the app works." if table in models.FEATURE_TABLES else
+                          " The app cannot run without it.")
+                out.append(Check("Tables", table, FAIL,
+                                 f"Missing: table public.{table} does not exist.{effect}", SCHEMA_FIX))
             else:
                 out.append(_fail("Tables", table, exc))
     return out

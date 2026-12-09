@@ -25,7 +25,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 
-from database.errors import ErrorInfo, describe
+from database.errors import SCHEMA_FIX, ErrorInfo, describe
 from database.supabase_client import get_client, last_http_status, reset_last_http_status
 
 LEVELS = ["Beginner", "Intermediate", "Advanced"]
@@ -35,8 +35,13 @@ BUCKET_DATASETS = "datasets"
 BUCKET_REPORTS = "reports"
 BUCKET_WORKSPACE = "workspace"
 BUCKETS = (BUCKET_NOTEBOOKS, BUCKET_DATASETS, BUCKET_REPORTS, BUCKET_WORKSPACE)
-TABLES = ("student_id_counters", "users_profile", "progress", "notebook_reviews",
-          "generated_datasets", "uploaded_datasets")
+# Core tables: the app cannot run without them (checked at startup, components/schema_guard.py).
+REQUIRED_TABLES = ("student_id_counters", "users_profile", "progress", "notebook_reviews",
+                   "generated_datasets")
+# Feature tables added in later releases: when missing, only that feature is disabled.
+FEATURE_TABLES = {"uploaded_datasets": "Dataset Workspace"}
+TABLES = REQUIRED_TABLES + tuple(FEATURE_TABLES)
+UPLOADS_TABLE = "uploaded_datasets"
 UPLOAD_CONTENT_TYPES = {"csv": "text/csv; charset=utf-8", "parquet": "application/octet-stream",
                         "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
@@ -80,6 +85,30 @@ def _db_call(fn: Callable[..., T]) -> Callable[..., T]:
             raise DatabaseError(f"Database operation {fn.__name__}() failed. {info.cause}",
                                 operation=f"{fn.__name__}()", info=info) from exc
     return wrapper
+
+
+_unavailable_tables: set[str] = set()
+
+
+def set_unavailable_tables(names: Any) -> None:
+    """Record feature tables found missing in the live database (startup schema check)."""
+    _unavailable_tables.clear()
+    _unavailable_tables.update(n for n in names if n in FEATURE_TABLES)
+
+
+def table_available(name: str) -> bool:
+    """False when a feature table is known to be missing from the live database."""
+    return name not in _unavailable_tables
+
+
+def _feature_missing_error(operation: str, table: str) -> DatabaseError:
+    feature = FEATURE_TABLES[table]
+    info = ErrorInfo(exc_type="SchemaOutOfDate", message=f"Table public.{table} does not exist.",
+                     code="PGRST205", status="404", reason="Not Found", category="missing_table",
+                     cause=f"The {feature} needs table '{table}', which is not in the database yet.",
+                     fix=SCHEMA_FIX, missing=table)
+    return DatabaseError(f"The {feature} is not set up yet: table '{table}' is missing. "
+                         "Re-run database/schema.sql in Supabase.", operation=operation, info=info)
 
 
 def _now() -> str:
@@ -308,6 +337,8 @@ def save_upload(student_id: str, filename: str, file_format: str, profile: dict[
     """Store a learner's own dataset in the 'workspace' bucket and record its profile."""
     if file_format not in UPLOAD_CONTENT_TYPES:
         raise ValueError(f"Unsupported format: {file_format}")
+    if not table_available(UPLOADS_TABLE):
+        raise _feature_missing_error("save_upload()", UPLOADS_TABLE)
     client = get_client()
     storage_path = None
     if data is not None:
@@ -317,14 +348,29 @@ def save_upload(student_id: str, filename: str, file_format: str, profile: dict[
     row = {"student_id": student_id, "filename": filename, "file_format": file_format,
            "rows": int(profile["rows"]), "columns": int(profile["columns"]), "profile": profile,
            "journey_stage": 0, "storage_path": storage_path}
-    return client.table("uploaded_datasets").insert(row).execute().data[0]
+    return client.table(UPLOADS_TABLE).insert(row).execute().data[0]
 
 
 @_db_call
 def get_uploads(student_id: str) -> list[dict[str, Any]]:
-    """A learner's uploaded datasets, most recently used first."""
-    res = (get_client().table("uploaded_datasets").select("*")
-           .eq("student_id", student_id).order("updated_at", desc=True).execute())
+    """A learner's uploaded datasets, most recently used first.
+
+    Returns [] when the uploaded_datasets table is missing (schema.sql not
+    re-run after upgrading), so Home and My Progress keep working.
+    """
+    if not table_available(UPLOADS_TABLE):
+        return []
+    try:
+        res = (get_client().table(UPLOADS_TABLE).select("*")
+               .eq("student_id", student_id).order("updated_at", desc=True).execute())
+    except Exception as exc:
+        info = describe(exc)
+        if info.category == "missing_table" and info.missing == UPLOADS_TABLE:
+            log.warning("Table %s is missing; the Dataset Workspace is disabled until schema.sql "
+                        "is re-run.", UPLOADS_TABLE)
+            _unavailable_tables.add(UPLOADS_TABLE)
+            return []
+        raise
     return res.data
 
 
@@ -334,7 +380,9 @@ def set_upload_stage(student_id: str, upload_id: int, stage: int) -> dict[str, A
     stage = int(stage)
     if not 0 <= stage <= 7:
         raise ValueError("Journey stage must be between 0 and 7.")
-    res = (get_client().table("uploaded_datasets")
+    if not table_available(UPLOADS_TABLE):
+        raise _feature_missing_error("set_upload_stage()", UPLOADS_TABLE)
+    res = (get_client().table(UPLOADS_TABLE)
            .update({"journey_stage": stage, "updated_at": _now()})
            .eq("id", upload_id).eq("student_id", student_id).execute())
     return res.data[0] if res.data else None

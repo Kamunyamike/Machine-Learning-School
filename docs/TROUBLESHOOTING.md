@@ -43,7 +43,38 @@ Table 'uploaded_datasets' does not exist in the database.
 
 > **An `APIError` means Supabase was reached and refused the request.** The URL is almost certainly right. The cause is the key, the schema, or permissions (sections 2 to 7). A `ConnectError` or timeout means the URL or the project itself (section 1).
 
-> **Upgraded the app recently?** This release added the `uploaded_datasets` table, the `workspace` bucket and the `health_check()` function. If you deployed the new code without re-running `schema.sql`, Home and My Progress fail with `PGRST205 ... uploaded_datasets`. Fix: re-run `database/schema.sql` (section 3).
+> **Upgraded the app recently?** The Dataset Workspace release added the `uploaded_datasets` table, the `workspace` bucket and the `health_check()` function. These are intentional: `uploaded_datasets` stores learners' own files, their profiles and their Dataset Journey step. It is not a misspelling of `generated_datasets`, which holds the Dataset Lab's synthetic datasets and has different columns. If the new code runs against an older database:
+> - the app still starts;
+> - the Dataset Workspace shows "not set up yet" and can't save datasets;
+> - System Diagnostics lists the missing table and bucket.
+>
+> Fix: re-run `database/schema.sql` (section 3).
+
+### Startup schema check
+
+Every time the app starts (re-checked every 60 seconds), it confirms the live database has the tables the code needs:
+
+| Missing | What happens |
+|---|---|
+| A **required** table: `student_id_counters`, `users_profile`, `progress`, `notebook_reviews` or `generated_datasets` | The app shows a **Database setup required** page naming the missing tables, with **Check again**. Nothing fails mid-page. |
+| A **feature** table: `uploaded_datasets` | The app runs normally. Only the Dataset Workspace is disabled, with a notice. |
+| The database cannot be reached | A warning at the top links to System Diagnostics. |
+
+### Schema Consistency Check (for developers)
+
+Before deploying a code change, run:
+
+```bash
+python -m database.schema_consistency
+```
+
+It compares `database/schema.sql` with the data layer (`models.py`, `diagnostics.py`, `memory_client.py`): every table, every column the code reads or writes, every `rpc()` function, and every storage bucket. It exits with code 1 and lists each drift, for example:
+
+```text
+DRIFT: Code uses column 'uploaded_datasets.journey_stage' (models.py:372) but schema.sql does not define it.
+```
+
+The same check runs in `pytest` (`tests/test_schema_consistency.py`), so drift fails the test suite. It verifies the repository. The startup check and System Diagnostics verify the live database.
 
 ---
 

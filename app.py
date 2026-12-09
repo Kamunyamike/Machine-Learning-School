@@ -3,7 +3,8 @@
     streamlit run app.py
 
 1. Page config, theme stylesheet (components/theme_manager.py) and Focus Mode.
-2. Onboarding (components/onboarding.py) until the session has a student_id.
+2. Startup schema validation (components/schema_guard.py), then onboarding
+   (components/onboarding.py) until the session has a student_id.
 3. Navigation in four groups: Learn, Practice, Progress, Settings (incl. System Diagnostics).
 4. Uncaught page errors: friendly message, or the full trace when DEBUG_MODE is on.
 """
@@ -15,7 +16,7 @@ import logging
 
 import streamlit as st
 
-from components import errors, session
+from components import errors, schema_guard, session
 from components import theme_manager as tm
 from components.diagnostics_page import diagnostics_page
 from components.onboarding import onboarding_page
@@ -32,6 +33,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 diagnostics = st.Page(diagnostics_page, title="System Diagnostics", url_path="diagnostics")
 errors.register_diagnostics_page(diagnostics)
 
+# Startup schema validation: a missing required table shows a setup page, not a runtime error.
+try:
+    schema = schema_guard.check()
+except Exception as exc:  # never let the check itself take the app down
+    schema = {"required_missing": [], "feature_missing": [], "error": f"{type(exc).__name__}: {exc}"}
+
 FOCUS_TOGGLE = "sidebar_focus_toggle"
 
 
@@ -46,7 +53,12 @@ if tm.focus_mode():
         st.session_state[FOCUS_TOGGLE] = False  # set before the toggle is created this run
         st.rerun()
 
-if session.is_onboarded():
+if schema["required_missing"]:
+    missing = schema["required_missing"]
+    pages = {"Setup": [st.Page(lambda: schema_guard.setup_required_page(missing, diagnostics),
+                               title="Database setup required", url_path="setup", default=True)],
+             "Settings": [diagnostics]}
+elif session.is_onboarded():
     pages = {
         "Learn": [
             st.Page("pages/1_Home.py", title="Home", default=True),
@@ -77,6 +89,10 @@ if session.is_onboarded():
         st.toggle("Focus mode", value=tm.focus_mode(), key=FOCUS_TOGGLE, on_change=_sync_focus_toggle)
 else:
     pages = {"": [st.Page(onboarding_page, title="Welcome", default=True)], "Settings": [diagnostics]}
+
+if schema["error"]:
+    st.warning(f"Database check failed: {schema['error']}")
+    st.page_link(diagnostics, label="Open System Diagnostics")
 
 try:
     st.navigation(pages).run()

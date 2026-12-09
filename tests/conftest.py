@@ -25,10 +25,14 @@ def memory_db():
     from database import supabase_client
     from database.memory_client import MemoryClient
 
+    from database import models
+
     client = MemoryClient()
     supabase_client.set_client_override(client)
+    models.set_unavailable_tables([])
     yield client
     supabase_client.set_client_override(None)
+    models.set_unavailable_tables([])
 
 
 @pytest.fixture(autouse=True)

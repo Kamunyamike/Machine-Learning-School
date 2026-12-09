@@ -106,6 +106,8 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 
 ## 7. Verification checklist
 
+- [ ] Before pushing: `python -m database.schema_consistency` prints "OK" and `pytest` passes.
+- [ ] After every code update: re-run `database/schema.sql` in Supabase (idempotent), so the live database matches the code.
 - [ ] **Settings, System Diagnostics** shows every check green: credentials, `SELECT 1`, write permission (RLS), all six tables, all four buckets and OpenAI. If any check is red, follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before testing anything else.
 
 - [ ] The app opens on the onboarding page with **no** "Demo mode" notice, in the Dark Blue theme, with no emojis anywhere.
@@ -150,5 +152,6 @@ Run **Settings, System Diagnostics** first. The full guide, with SQL verificatio
 | **Offline AI mode** notice | `OPENAI_API_KEY` missing or invalid |
 | `RateLimitError` / `insufficient_quota` | Add billing or raise limits on your OpenAI account |
 | `ModuleNotFoundError` on Streamlit Cloud | `requirements.txt` must be next to `app.py` |
-| `relation "uploaded_datasets" does not exist` | Re-run the current `schema.sql` (it is safe to re-run) |
+| `relation "uploaded_datasets" does not exist`, or the Dataset Workspace says "not set up yet" | Re-run the current `schema.sql` (it is safe to re-run). `uploaded_datasets` is a deliberate, separate table from `generated_datasets` |
+| **Database setup required** page | A core table is missing: run `schema.sql`, then click **Check again** |
 | Excel or Parquet upload fails to read | Check that `openpyxl` and `pyarrow` are in `requirements.txt` |

@@ -201,14 +201,26 @@ def test_good_credentials_have_no_problems(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 def test_database_error_names_operation_type_and_missing_table(project) -> None:
-    project(without(tables={"uploaded_datasets"}))
+    project(without(tables={"progress"}))
     with pytest.raises(models.DatabaseError) as err:
-        models.get_uploads("MLA-2026-0001")
+        models.get_progress("MLA-2026-0001")
     exc = err.value
-    assert exc.operation == "get_uploads()"
+    assert exc.operation == "get_progress()"
     assert exc.info.exc_type == "APIError" and exc.info.code == "PGRST205"
-    assert exc.info.missing == "uploaded_datasets" and exc.info.category == "missing_table"
-    assert "get_uploads() failed" in str(exc) and "uploaded_datasets" in str(exc)
+    assert exc.info.missing == "progress" and exc.info.category == "missing_table"
+    assert "get_progress() failed" in str(exc) and "'progress'" in str(exc)
+
+
+def test_missing_feature_table_degrades_instead_of_failing(project) -> None:
+    project(without(tables={"uploaded_datasets"}))
+    assert models.get_uploads("MLA-2026-0001") == []          # Home and My Progress keep working
+    assert not models.table_available("uploaded_datasets")    # ...and the feature is switched off
+    with pytest.raises(models.DatabaseError) as err:
+        models.save_upload("MLA-2026-0001", "a.csv", "csv", {"rows": 1, "columns": 1})
+    assert err.value.operation == "save_upload()" and err.value.info.missing == "uploaded_datasets"
+    assert "Dataset Workspace is not set up yet" in str(err.value)
+    with pytest.raises(models.DatabaseError):
+        models.set_upload_stage("MLA-2026-0001", 1, 2)
 
 
 def test_database_error_for_invalid_key(project) -> None:

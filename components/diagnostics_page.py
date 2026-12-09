@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from components import schema_guard
 from components.errors import LAST_ERROR_KEY, debug_mode
 from components.ui import esc, page_header, section
 from database import diagnostics as dx
@@ -90,6 +91,7 @@ def diagnostics_page() -> None:
     if run or REPORT_KEY not in st.session_state:
         with st.spinner("Running checks"):
             st.session_state[REPORT_KEY] = dx.run_all()
+        schema_guard.clear_cache()  # let the startup check see a freshly fixed schema
     report: dx.Report = st.session_state[REPORT_KEY]
 
     failures = report.failures()

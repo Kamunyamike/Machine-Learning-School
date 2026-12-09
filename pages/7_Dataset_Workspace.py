@@ -13,6 +13,7 @@ import plotly.express as px
 import streamlit as st
 
 from components import ui
+from components.schema_guard import feature_notice
 from components.session import db_guard, require_learner
 from database import models
 from services import dataset_generator as dg
@@ -53,6 +54,9 @@ ui.page_header("Dataset Workspace",
                "Bring your own data. Profile it, then learn every step of machine learning with it.",
                eyebrow="Practice")
 ui.service_notices()
+saving_enabled = models.table_available(models.UPLOADS_TABLE)
+if not saving_enabled:
+    feature_notice(models.UPLOADS_TABLE)
 
 active = st.session_state.get("active_dataset")
 if active:
@@ -88,7 +92,8 @@ if view:
     ])
 
     learn_l, learn_r = st.columns([1, 2], vertical_alignment="center")
-    if learn_l.button("Learn using this dataset", type="primary", width="stretch"):
+    if learn_l.button("Learn using this dataset", type="primary", width="stretch",
+                      disabled=not saving_enabled):
         _activate(view)
     learn_r.caption("Your AI Instructor receives this profile, the column names and sample rows, "
                     "then guides you through eight steps: columns, data types, missing values, "

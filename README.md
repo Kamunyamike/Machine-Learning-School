@@ -80,6 +80,7 @@ ml_mentor_ai/
 │   ├── memory_client.py           # In-memory Supabase stand-in (demo mode and tests)
 │   ├── models.py                  # All CRUD: profiles, progress, reviews, datasets, uploads, Storage files
 │   ├── errors.py                  # Classifies Supabase/network errors: type, code, HTTP status, cause, fix
+│   ├── schema_consistency.py      # Static check: schema.sql vs code (tables, columns, functions, buckets)
 │   └── diagnostics.py             # System checks: credentials, SELECT 1, RLS, tables, buckets, OpenAI
 ├── components/
 │   ├── session.py                 # Session-state identity contract (student_id, name, goal, level, path)
@@ -88,6 +89,7 @@ ml_mentor_ai/
 │   ├── settings.py                # Settings pages: Theme, Reset Session
 │   ├── diagnostics_page.py        # Settings, System Diagnostics (green/red health check)
 │   ├── errors.py                  # Error display, DEBUG_MODE, stack traces
+│   ├── schema_guard.py            # Startup schema validation against the live database
 │   └── ui.py                      # Page headers, cards, tables, charts, notices, review report
 ├── services/
 │   ├── curriculum_manager.py      # Lesson retrieval, goals, path/module/overall progress
@@ -126,6 +128,7 @@ ml_mentor_ai/
 │   ├── test_dataset_workspace.py  # Profiler, Dataset Mentor, uploads, Home feed, workspace badges
 │   ├── test_ui_standards.py       # Theme tokens, chart styling, no emojis in UI source or docs
 │   ├── test_diagnostics.py        # Every failure scenario against the real SDK; credential checks
+│   ├── test_schema_consistency.py # schema.sql vs code drift detection; startup schema guard
 │   └── test_readiness_assessment.py
 ├── docs/
 │   ├── ARCHITECTURE.md            # Architecture, schema ER diagram, service and page flows
@@ -142,7 +145,7 @@ ml_mentor_ai/
 | `progress` | `student_id`, `path`, `lesson`, `status`, `score`, `reflection`, `updated_at` (unique per student and lesson) |
 | `notebook_reviews` | `student_id`, `filename`, `score`, `feedback` (jsonb, incl. static analysis), `notebook_path`, `report_path` |
 | `generated_datasets` | `student_id`, `domain`, `difficulty`, `rows`, `dataset_name`, `storage_path` |
-| `uploaded_datasets` | `student_id`, `filename`, `file_format`, `rows`, `columns`, `profile` (jsonb), `journey_stage` (0-7), `storage_path` |
+| `uploaded_datasets` | `student_id`, `filename`, `file_format`, `rows`, `columns`, `profile` (jsonb), `journey_stage` (0-7), `storage_path`. Learners' own files for the Dataset Workspace; separate from `generated_datasets` (Dataset Lab). A feature table: if it is missing, only the Workspace is disabled |
 | `student_id_counters` | Per-year counter behind `allocate_student_id()` |
 
 Private buckets: `notebooks`, `datasets`, `reports`, `workspace`. Object keys start with the learner's `student_id`.
@@ -152,7 +155,8 @@ Already ran an earlier `schema.sql`? Run the current file again: it is idempoten
 ## Testing
 
 ```bash
-pytest                       # about 300 tests, under 10 s, no network or secrets needed
+pytest                       # about 320 tests, under 10 s, no network or secrets needed
+python -m database.schema_consistency   # schema.sql vs code: tables, columns, functions, buckets
 ```
 
 `test_supabase.py` checks the data layer three ways: against the in-memory backend (which mirrors the schema's constraints and the sequential ID default); against the **real** `supabase-py` SDK through a mocked HTTP transport (exact PostgREST and Storage requests); and, optionally, against your live project (`RUN_LIVE_SUPABASE_TESTS=1`).
