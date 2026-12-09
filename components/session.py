@@ -28,11 +28,14 @@ _TRANSIENT_KEYS = ("lp_path", "lp_lesson", "chats", "instructor_ctx", "lab_datas
 
 @contextmanager
 def db_guard() -> Iterator[None]:
-    """Show a friendly error and stop the page if Supabase is unreachable."""
+    """On a database failure: show the operation, error and cause (stack trace in
+    DEBUG_MODE, see components/errors.py), then stop the page."""
     try:
         yield
     except models.DatabaseError as exc:
-        st.error(str(exc))
+        from components.errors import render_db_error
+
+        render_db_error(exc)
         st.stop()
 
 

@@ -22,7 +22,7 @@ UI_SOURCES = (["app.py"] + [str(p.relative_to(ROOT)) for p in (ROOT / "pages").g
               + [str(p.relative_to(ROOT)) for p in (ROOT / "components").glob("*.py")]
               + [str(p.relative_to(ROOT)) for p in (ROOT / "services").glob("*.py")]
               + ["curriculum/machine_learning.json", "README.md", "DEPLOYMENT.md",
-                 "docs/ARCHITECTURE.md"])
+                 "docs/ARCHITECTURE.md", "docs/TROUBLESHOOTING.md"])
 
 
 @pytest.mark.parametrize("path", UI_SOURCES)

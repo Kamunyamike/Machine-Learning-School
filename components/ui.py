@@ -16,7 +16,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from components import theme_manager as tm
-from database.supabase_client import is_demo_mode
+from database.supabase_client import credential_status, is_demo_mode
 from services.notebook_reviewer import RUBRIC_LABELS
 from services.openai_client import ai_available
 
@@ -142,8 +142,18 @@ def fmt_date(ts: str | None, with_time: bool = False) -> str:
 def service_notices(ai: bool = False) -> None:
     """Quiet notices when running without Supabase or OpenAI."""
     if is_demo_mode():
-        st.caption("Demo mode. Supabase is not configured, so progress is kept in memory until "
-                   "the app restarts. Add SUPABASE_URL and SUPABASE_KEY to the app secrets to save it.")
+        status = credential_status()
+        if not status["url_set"] and not status["key_set"]:
+            st.caption("Supabase credentials missing. Running in demo mode: progress is kept in memory "
+                       "until the app restarts. Add SUPABASE_URL and SUPABASE_KEY to the app secrets.")
+        else:
+            st.caption("Supabase credentials incomplete: " + " ".join(status["problems"])
+                       + " Running in demo mode until this is fixed.")
+    else:
+        problems = credential_status()["problems"]
+        if problems:
+            st.warning("Supabase configuration problem: " + " ".join(problems)
+                       + " Open Settings, System Diagnostics for details.")
     if ai and not ai_available():
         st.caption("Offline AI mode. No OPENAI_API_KEY is configured, so the instructor teaches "
                    "from the built-in curriculum and reviews use static analysis only.")

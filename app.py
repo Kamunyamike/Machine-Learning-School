@@ -4,24 +4,33 @@
 
 1. Page config, theme stylesheet (components/theme_manager.py) and Focus Mode.
 2. Onboarding (components/onboarding.py) until the session has a student_id.
-3. Navigation in four groups: Learn, Practice, Progress, Settings.
+3. Navigation in four groups: Learn, Practice, Progress, Settings (incl. System Diagnostics).
+4. Uncaught page errors: friendly message, or the full trace when DEBUG_MODE is on.
 """
 
 from __future__ import annotations
 
 import html
+import logging
 
 import streamlit as st
 
-from components import session
+from components import errors, session
 from components import theme_manager as tm
+from components.diagnostics_page import diagnostics_page
 from components.onboarding import onboarding_page
 from components.settings import reset_page, theme_page
+from database import models
 
 st.set_page_config(page_title="ML Mentor AI", page_icon="assets/favicon.svg", layout="wide",
                    initial_sidebar_state="expanded")
 st.logo("assets/logo.svg")
 tm.apply()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+# Reachable before onboarding too: a broken database also breaks onboarding.
+diagnostics = st.Page(diagnostics_page, title="System Diagnostics", url_path="diagnostics")
+errors.register_diagnostics_page(diagnostics)
 
 FOCUS_TOGGLE = "sidebar_focus_toggle"
 
@@ -55,6 +64,7 @@ if session.is_onboarded():
         "Settings": [
             st.Page(theme_page, title="Theme", url_path="theme"),
             st.Page(reset_page, title="Reset Session", url_path="reset"),
+            diagnostics,
         ],
     }
     with st.sidebar:
@@ -66,6 +76,12 @@ if session.is_onboarded():
                 f"<div style='margin-top:.45rem'><span class='mm-id'>{sid}</span></div></div>")
         st.toggle("Focus mode", value=tm.focus_mode(), key=FOCUS_TOGGLE, on_change=_sync_focus_toggle)
 else:
-    pages = [st.Page(onboarding_page, title="Welcome", default=True)]
+    pages = {"": [st.Page(onboarding_page, title="Welcome", default=True)], "Settings": [diagnostics]}
 
-st.navigation(pages).run()
+try:
+    st.navigation(pages).run()
+except Exception as exc:  # st.stop / st.rerun are BaseException and pass through
+    if isinstance(exc, models.DatabaseError):
+        errors.render_db_error(exc)
+    else:
+        errors.render_unexpected(exc)

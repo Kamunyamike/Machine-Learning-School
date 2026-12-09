@@ -14,7 +14,8 @@
 --     public.student_id_counters cascade;
 --
 -- Upgrading from the first V1 release: just re-run this file. It adds the
--- uploaded_datasets table and the 'workspace' bucket and leaves your data alone.
+-- uploaded_datasets table, the 'workspace' bucket and health_check() (used by
+-- Settings > System Diagnostics) and leaves your data alone.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -142,6 +143,21 @@ create index if not exists progress_student_idx on public.progress (student_id);
 create index if not exists reviews_student_idx  on public.notebook_reviews (student_id, created_at desc);
 create index if not exists datasets_student_idx on public.generated_datasets (student_id, created_at desc);
 create index if not exists uploads_student_idx  on public.uploaded_datasets (student_id, updated_at desc);
+
+-- Connection test used by Settings > System Diagnostics: rpc('health_check') runs SELECT 1.
+create or replace function public.health_check()
+returns integer
+language sql
+stable
+as $$ select 1 $$;
+
+revoke all on function public.health_check() from public;
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+        grant execute on function public.health_check() to service_role;
+    end if;
+end $$;
 
 -- -----------------------------------------------------------------------------
 -- 5. Row Level Security

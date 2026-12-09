@@ -106,6 +106,8 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 
 ## 7. Verification checklist
 
+- [ ] **Settings, System Diagnostics** shows every check green: credentials, `SELECT 1`, write permission (RLS), all six tables, all four buckets and OpenAI. If any check is red, follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before testing anything else.
+
 - [ ] The app opens on the onboarding page with **no** "Demo mode" notice, in the Dark Blue theme, with no emojis anywhere.
 - [ ] Onboarding: name → goal → experience → 12-question readiness check → results with a recommended path → Student ID `MLA-<year>-0001`.
 - [ ] Supabase **Table Editor → users_profile** shows that learner with `readiness` filled in, and `student_id_counters` shows the current year.
@@ -134,10 +136,14 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 
 ## Troubleshooting
 
+Run **Settings, System Diagnostics** first. The full guide, with SQL verification queries for every cause, is [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Add `DEBUG_MODE = true` to the secrets to see full stack traces in the app, and remove it again afterwards.
+
 | Symptom | Fix |
 |---|---|
 | **Demo mode** notice | `SUPABASE_URL`/`SUPABASE_KEY` missing or misspelled in secrets |
-| "Couldn't reach the learning database (APIError)" | `schema.sql` not run, or the publishable/anon key was used instead of the secret key |
+| "Database connection failed" with `PGRST205` | A table is missing: re-run `schema.sql` (the error names the table) |
+| "Database connection failed" with `HTTP 401` / "Invalid API key" | Wrong `SUPABASE_KEY`, or a key from another project |
+| "Database connection failed" with `42501` / `HTTP 403` | Publishable or anon key used instead of the secret key |
 | "…(ConnectError / ProxyError)" | Project paused or wrong URL |
 | `permission denied for function allocate_student_id` | You used the anon key; switch to the secret/service_role key |
 | `Invalid JWT` with an `sb_secret_` key | Run `pip install -U supabase`; if it persists, use the legacy `service_role` key |

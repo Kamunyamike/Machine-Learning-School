@@ -1,0 +1,214 @@
+# Deployment Troubleshooting Guide
+
+Use this guide when the app shows **"Database connection failed"** or any Supabase error. Work through it in order. Each section names the symptom, how to verify the cause, and the fix.
+
+## Start here: System Diagnostics
+
+Open **Settings, System Diagnostics** in the app (it also works before onboarding, at `/diagnostics`). Click **Run diagnostics**. It checks:
+
+| Check | What it proves |
+|---|---|
+| Credentials | `SUPABASE_URL` and `SUPABASE_KEY` exist in `st.secrets`, the URL has no extra path, and the key is the right type for the right project |
+| Supabase client | The SDK can be created from those values |
+| Connection test (SELECT 1) | Supabase answers and `health_check()` returns 1 |
+| Write permission (RLS) | The key can write past Row Level Security. It inserts a row that the `student_id` CHECK rejects, so nothing is saved |
+| Tables | All six tables exist: `student_id_counters`, `users_profile`, `progress`, `notebook_reviews`, `generated_datasets`, `uploaded_datasets` |
+| Storage buckets | All four buckets exist and can be listed: `notebooks`, `datasets`, `reports`, `workspace` |
+| OpenAI | The key works and the configured model is available |
+
+Every failed check shows the cause and the fix. The **Report** block at the bottom has no secret values, so you can paste it into a support request.
+
+To see full stack traces in the app, add `DEBUG_MODE = true` to the secrets and reboot the app. Remove it again for learners. Every database error is also written to the server log with its traceback: on Streamlit Cloud, open **Manage app** at the bottom right of the app.
+
+### Reading the error message
+
+Every database error now shows the operation, the exception type, the error code and the HTTP status, for example:
+
+```text
+Database connection failed
+Operation: get_uploads()
+Error: APIError [PGRST205 HTTP 404 Not Found]: Could not find the table 'public.uploaded_datasets' in the schema cache
+Table 'uploaded_datasets' does not exist in the database.
+```
+
+| You see | Go to |
+|---|---|
+| `PGRST205`, "Could not find the table" | [4. Missing tables](#4-missing-tables) |
+| `PGRST202`, "Could not find the function" | [3. schema.sql not run](#3-schemasql-not-run-or-out-of-date) |
+| `HTTP 401`, "Invalid API key", `PGRST301` | [2. Incorrect SUPABASE_KEY](#2-incorrect-supabase_key) |
+| `42501`, "row-level security", "permission denied", `HTTP 403` | [6. RLS issue](#6-rls-issue) and [7. Wrong key type](#7-wrong-key-type) |
+| "Bucket not found" | [5. Missing storage buckets](#5-missing-storage-buckets) |
+| `ConnectError`, "Name or service not known", timeouts | [1. Incorrect SUPABASE_URL](#1-incorrect-supabase_url) |
+| "Supabase credentials missing." | [0. Secrets not loaded](#0-secrets-not-loaded) |
+
+> **An `APIError` means Supabase was reached and refused the request.** The URL is almost certainly right. The cause is the key, the schema, or permissions (sections 2 to 7). A `ConnectError` or timeout means the URL or the project itself (section 1).
+
+> **Upgraded the app recently?** This release added the `uploaded_datasets` table, the `workspace` bucket and the `health_check()` function. If you deployed the new code without re-running `schema.sql`, Home and My Progress fail with `PGRST205 ... uploaded_datasets`. Fix: re-run `database/schema.sql` (section 3).
+
+---
+
+## 0. Secrets not loaded
+
+**Symptom:** "Supabase credentials missing." on the welcome page, or the Credentials check fails with "SUPABASE_URL is missing from st.secrets".
+
+**Verify:**
+1. Streamlit Cloud: **Manage app, Settings, Secrets**. The content must be TOML at the top level, exactly like this:
+   ```toml
+   OPENAI_API_KEY = "sk-..."
+   SUPABASE_URL = "https://abcdefghijklmnop.supabase.co"
+   SUPABASE_KEY = "sb_secret_..."
+   ```
+2. Check for common mistakes:
+   - Names misspelled or in lower case (`supabase_url` will not work).
+   - Values without quotes.
+   - Keys nested under a section such as `[supabase]`. The app reads top-level keys only.
+3. Locally, the file must be `.streamlit/secrets.toml` next to `app.py`, not `secrets.toml.example`.
+
+**Fix:** correct the secrets, click **Save**, then **Reboot app**.
+
+## 1. Incorrect SUPABASE_URL
+
+**Symptoms:**
+- `ConnectError`, `Name or service not known` or `ConnectTimeout`.
+- `PGRST125 Invalid path`.
+- The Credentials check says "must not include a path".
+
+**Verify:**
+1. In Supabase, open the project and click **Connect** (or **Settings, Data API**). Copy the **Project URL**.
+2. It must be exactly `https://<20-character-ref>.supabase.co`:
+   - No `/rest/v1`.
+   - No `/` followed by anything.
+   - No `postgres://` database connection string.
+3. Check the project isn't paused: the dashboard shows **Paused** with a **Resume** button on free plans after a week of inactivity.
+4. From your computer (PowerShell), replacing the values:
+   ```powershell
+   $url = "https://abcdefghijklmnop.supabase.co"; $key = "sb_secret_..."
+   Invoke-WebRequest "$url/rest/v1/" -Headers @{ apikey = $key } | Select-Object StatusCode
+   ```
+   Or with bash:
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" "$URL/rest/v1/" -H "apikey: $KEY"
+   ```
+   What the result means:
+   - **200:** the URL and key are fine.
+   - **401:** the key is wrong (section 2).
+   - A DNS or connection error: the URL is wrong or the project is paused.
+
+**Fix:** paste the Project URL into `SUPABASE_URL`, resume the project if it's paused, then reboot the app.
+
+## 2. Incorrect SUPABASE_KEY
+
+**Symptoms:** `HTTP 401 Unauthorized: Invalid API key`, `PGRST301`, `JWT` errors; the Connection test fails with "Supabase rejected SUPABASE_KEY".
+
+**Verify:**
+1. In Supabase: **Settings, API Keys**. Under **Secret keys**, reveal the key and copy all of it (`sb_secret_...`). On older projects, use **Legacy API keys, service_role**.
+2. The key must come from the **same project** as `SUPABASE_URL`. If you have several projects, check the project name at the top of the dashboard. For legacy keys, diagnostics detects a project mismatch.
+3. The key must be on a single line with no spaces. Diagnostics flags line breaks and spaces.
+4. If the key was rotated or deleted in Supabase, the old one no longer works.
+
+**Fix:** paste the correct secret key, save, reboot. With an `sb_secret_` key and old SDK versions, `Invalid JWT` can appear. In that case run `pip install -U supabase`, or use the legacy `service_role` key.
+
+## 3. schema.sql not run, or out of date
+
+**Symptoms:**
+- `PGRST202` "Could not find the function public.health_check" (or `allocate_student_id`).
+- The Connection test shows a **warning**: "Connected... health_check() is missing".
+- Many tables are reported missing.
+
+**Verify** in **SQL Editor, New query**:
+```sql
+select public.health_check();                       -- expect: 1
+select proname from pg_proc
+where proname in ('allocate_student_id', 'health_check');   -- expect: both rows
+```
+
+**Fix:**
+1. Open `database/schema.sql` from this repository.
+2. Copy all of it, paste it into a new query and click **Run**. Expect "Success. No rows returned".
+3. The script is idempotent: re-running it never deletes data. Always re-run it after updating the app.
+
+## 4. Missing tables
+
+**Symptoms:** `PGRST205 Could not find the table 'public.<name>'`; the Tables checks list the exact missing names.
+
+**Verify** in **SQL Editor**. This lists only the missing tables:
+```sql
+select t as missing_table
+from unnest(array['student_id_counters', 'users_profile', 'progress', 'notebook_reviews',
+                  'generated_datasets', 'uploaded_datasets']) as t
+where to_regclass('public.' || t) is null;
+```
+Expect **no rows**.
+
+If tables exist but PostgREST still says it can't find them, its schema cache is stale. Run:
+```sql
+notify pgrst, 'reload schema';
+```
+
+**Fix:** re-run `database/schema.sql` (section 3), then rerun diagnostics.
+
+## 5. Missing storage buckets
+
+**Symptoms:** "Bucket not found" when uploading or downloading; the Storage checks list the missing bucket.
+
+**Verify** in **SQL Editor**:
+```sql
+select b as missing_bucket
+from unnest(array['notebooks', 'datasets', 'reports', 'workspace']) as b
+where not exists (select 1 from storage.buckets where id = b);
+```
+Expect **no rows**. Also check that all buckets are private:
+```sql
+select id, public from storage.buckets order by id;   -- public = false for all four
+```
+
+**Fix:** re-run `database/schema.sql`, or go to **Storage, New bucket**, enter the exact name, leave **Public bucket** off and click **Create**. No storage policies are needed with the secret key.
+
+## 6. RLS issue
+
+ML Mentor AI enables Row Level Security on every table **with no policies**. The secret/service_role key bypasses RLS; any other key can read nothing and write nothing.
+
+**Symptoms:**
+- `42501 new row violates row-level security policy`.
+- Profiles that "disappear": reads return nothing, with no error.
+- The Write permission (RLS) check fails.
+
+**Verify** in **SQL Editor**:
+```sql
+select relname, relrowsecurity from pg_class
+where relname in ('users_profile', 'progress', 'notebook_reviews', 'generated_datasets',
+                  'uploaded_datasets', 'student_id_counters');   -- relrowsecurity = true
+select tablename, policyname from pg_policies where schemaname = 'public';   -- expect no rows
+```
+
+**Fix:**
+- Use the secret key (section 7). Don't disable RLS or add permissive policies to make a publishable key work. That would expose every learner's data to anyone with the public key.
+- If someone added policies, drop them: `drop policy "<name>" on public.<table>;`.
+
+## 7. Wrong key type
+
+| Key | Looks like | Works for ML Mentor AI? |
+|---|---|---|
+| Secret key | `sb_secret_...` | **Yes** (recommended) |
+| Legacy service_role | JWT starting `eyJ...`, role `service_role` | **Yes** |
+| Publishable key | `sb_publishable_...` | No: blocked by RLS |
+| Legacy anon | JWT starting `eyJ...`, role `anon` | No: blocked by RLS |
+
+**Symptoms:**
+- The Credentials check says "SUPABASE_KEY is the publishable key" or "the anon key".
+- `42501`, `HTTP 403`, or `permission denied for function allocate_student_id`.
+
+**Verify:** System Diagnostics shows **Key type** at the top. Don't paste keys into third-party websites to decode them.
+
+**Fix:** replace `SUPABASE_KEY` with the secret key from **Settings, API Keys, Secret keys**, save, reboot.
+
+---
+
+## When every check passes
+
+1. In the app: onboard a test learner and check that you get `MLA-<year>-0001`.
+2. In Supabase: open **Table Editor, users_profile** and check the row exists.
+3. In the app: open **Dataset Workspace**, upload a small CSV and click **Learn using this dataset**.
+4. In Supabase: check that a row appears in `uploaded_datasets` and a file appears in **Storage, workspace**.
+
+Then remove `DEBUG_MODE` from the secrets if you added it.

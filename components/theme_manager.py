@@ -237,6 +237,9 @@ label:has(input[role="switch"]) > div:not([data-testid]) > div { background: #ff
 .mm-list li span.mm-meta { white-space: nowrap; }
 .mm-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: .55rem; vertical-align: middle; background: var(--mm-border); }
 .mm-dot.done { background: var(--mm-success); } .mm-dot.active { background: var(--mm-accent); }
+.mm-dot.pass { background: var(--mm-success); } .mm-dot.fail { background: var(--mm-error); } .mm-dot.warn { background: var(--mm-warning); } .mm-dot.skip { background: var(--mm-muted); opacity: .5; }
+.mm-health { border-left: 3px solid var(--mm-success); } .mm-health.bad { border-left-color: var(--mm-error); }
+.mm-status-pass { color: var(--mm-success) !important; } .mm-status-fail { color: var(--mm-error) !important; } .mm-status-warn { color: var(--mm-warning) !important; }
 .mm-table-wrap { overflow: auto; max-height: 460px; border: 1px solid var(--mm-border); border-radius: 8px; }
 table.mm-table { border-collapse: collapse; width: 100%; font-size: .85rem; }
 table.mm-table th { position: sticky; top: 0; background: var(--mm-surface); color: var(--mm-muted); font-weight: 600; text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--mm-border); white-space: nowrap; }

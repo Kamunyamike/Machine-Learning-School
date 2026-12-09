@@ -49,6 +49,9 @@ All credentials come from `st.secrets` (`.streamlit/secrets.toml` locally, **App
 | `SUPABASE_URL` | For persistence | `https://<project-ref>.supabase.co` |
 | `SUPABASE_KEY` | For persistence | The **secret** (`sb_secret_…`) or legacy `service_role` key, used server-side only |
 | `OPENAI_MODEL` | No | Defaults to `gpt-4o-mini` |
+| `DEBUG_MODE` | No | `true` shows full stack traces in the app (developers only) |
+
+**Something not working?** Open **Settings, System Diagnostics** in the app (green/red checks for secrets, `SELECT 1`, RLS, tables, buckets and OpenAI), then follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Folder structure
 
@@ -75,12 +78,16 @@ ml_mentor_ai/
 │   ├── schema.sql                 # Tables, sequential student_id allocator, RLS, storage buckets
 │   ├── supabase_client.py         # Reads st.secrets, creates the client, demo-mode fallback
 │   ├── memory_client.py           # In-memory Supabase stand-in (demo mode and tests)
-│   └── models.py                  # All CRUD: profiles, progress, reviews, datasets, uploads, Storage files
+│   ├── models.py                  # All CRUD: profiles, progress, reviews, datasets, uploads, Storage files
+│   ├── errors.py                  # Classifies Supabase/network errors: type, code, HTTP status, cause, fix
+│   └── diagnostics.py             # System checks: credentials, SELECT 1, RLS, tables, buckets, OpenAI
 ├── components/
 │   ├── session.py                 # Session-state identity contract (student_id, name, goal, level, path)
 │   ├── onboarding.py              # Onboarding wizard + readiness check + Student ID; resume by ID
 │   ├── theme_manager.py           # Dark Blue / Light design tokens, stylesheet, Focus Mode, chart styling
 │   ├── settings.py                # Settings pages: Theme, Reset Session
+│   ├── diagnostics_page.py        # Settings, System Diagnostics (green/red health check)
+│   ├── errors.py                  # Error display, DEBUG_MODE, stack traces
 │   └── ui.py                      # Page headers, cards, tables, charts, notices, review report
 ├── services/
 │   ├── curriculum_manager.py      # Lesson retrieval, goals, path/module/overall progress
@@ -118,9 +125,11 @@ ml_mentor_ai/
 │   ├── test_ai_instructor.py      # Lesson context and alignment rules reach OpenAI
 │   ├── test_dataset_workspace.py  # Profiler, Dataset Mentor, uploads, Home feed, workspace badges
 │   ├── test_ui_standards.py       # Theme tokens, chart styling, no emojis in UI source or docs
+│   ├── test_diagnostics.py        # Every failure scenario against the real SDK; credential checks
 │   └── test_readiness_assessment.py
 ├── docs/
-│   └── ARCHITECTURE.md            # Architecture, schema ER diagram, service and page flows
+│   ├── ARCHITECTURE.md            # Architecture, schema ER diagram, service and page flows
+│   └── TROUBLESHOOTING.md         # Deployment troubleshooting: causes, SQL checks, fixes
 ├── generated_datasets/            # Kept for layout; files live in Supabase Storage
 └── uploads/                       # Kept for layout; files live in Supabase Storage
 ```
@@ -143,7 +152,7 @@ Already ran an earlier `schema.sql`? Run the current file again: it is idempoten
 ## Testing
 
 ```bash
-pytest                       # about 270 tests, under 10 s, no network or secrets needed
+pytest                       # about 300 tests, under 10 s, no network or secrets needed
 ```
 
 `test_supabase.py` checks the data layer three ways: against the in-memory backend (which mirrors the schema's constraints and the sequential ID default); against the **real** `supabase-py` SDK through a mocked HTTP transport (exact PostgREST and Storage requests); and, optionally, against your live project (`RUN_LIVE_SUPABASE_TESTS=1`).

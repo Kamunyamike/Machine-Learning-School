@@ -187,8 +187,10 @@ class TestErrorsAndConfig:
                 raise httpx.ConnectError("no route to host")
 
         supabase_client.set_client_override(Broken())
-        with pytest.raises(models.DatabaseError, match="Couldn't reach"):
+        with pytest.raises(models.DatabaseError, match=r"get_progress\(\) failed") as err:
             models.get_progress("MLA-2026-0001")
+        assert err.value.operation == "get_progress()"
+        assert err.value.info.exc_type == "ConnectError" and err.value.info.category == "connection"
 
     def test_demo_mode_when_no_secrets(self, monkeypatch):
         supabase_client.set_client_override(None)

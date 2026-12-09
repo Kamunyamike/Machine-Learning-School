@@ -13,18 +13,20 @@ Every function returns plain dicts/lists so pages and services never see the
 SDK. Backend failures are raised as ``DatabaseError`` with a learner-friendly
 message.
 
-Tables: users_profile, progress, notebook_reviews, generated_datasets
-Buckets: notebooks, datasets, reports (all private)
+Tables: users_profile, progress, notebook_reviews, generated_datasets, uploaded_datasets
+Buckets: notebooks, datasets, reports, workspace (all private)
 """
 
 from __future__ import annotations
 
 import functools
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 
-from database.supabase_client import get_client
+from database.errors import ErrorInfo, describe
+from database.supabase_client import get_client, last_http_status, reset_last_http_status
 
 LEVELS = ["Beginner", "Intermediate", "Advanced"]
 STATUSES = ("in_progress", "completed")
@@ -33,6 +35,8 @@ BUCKET_DATASETS = "datasets"
 BUCKET_REPORTS = "reports"
 BUCKET_WORKSPACE = "workspace"
 BUCKETS = (BUCKET_NOTEBOOKS, BUCKET_DATASETS, BUCKET_REPORTS, BUCKET_WORKSPACE)
+TABLES = ("student_id_counters", "users_profile", "progress", "notebook_reviews",
+          "generated_datasets", "uploaded_datasets")
 UPLOAD_CONTENT_TYPES = {"csv": "text/csv; charset=utf-8", "parquet": "application/octet-stream",
                         "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
@@ -42,24 +46,39 @@ NAME_RE = re.compile(r"^[^\W\d_](?:[^\W\d_]|[ '\-.])*$", re.UNICODE)
 PROFILE_FIELDS = ("student_name", "goal", "level", "learning_path", "recommended_path", "readiness")
 
 T = TypeVar("T")
+log = logging.getLogger("ml_mentor_ai.database")
 
 
 class DatabaseError(RuntimeError):
-    """A Supabase / storage call failed. ``str(exc)`` is safe to show learners."""
+    """A Supabase / storage call failed.
+
+    ``str(exc)`` is a short, learner-safe sentence. ``operation`` names the
+    models function that failed and ``info`` (database.errors.ErrorInfo) holds
+    the exception type, error code, HTTP status, server message, likely cause
+    and fix. The original exception is chained as ``__cause__``.
+    """
+
+    def __init__(self, message: str, operation: str = "", info: ErrorInfo | None = None) -> None:
+        super().__init__(message)
+        self.operation = operation
+        self.info = info
 
 
 def _db_call(fn: Callable[..., T]) -> Callable[..., T]:
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> T:
         """Run the wrapped call, converting backend errors to DatabaseError."""
+        reset_last_http_status()
         try:
             return fn(*args, **kwargs)
         except (ValueError, TypeError, DatabaseError):  # bad input / programming errors: surface as-is
             raise
         except Exception as exc:  # network, PostgREST, storage...
-            raise DatabaseError(
-                f"Couldn't reach the learning database ({type(exc).__name__}). "
-                "Please try again in a moment.") from exc
+            info = describe(exc, last_http_status())
+            log.error("Database operation %s() failed: %s | cause: %s", fn.__name__, info.summary(),
+                      info.cause, exc_info=exc)
+            raise DatabaseError(f"Database operation {fn.__name__}() failed. {info.cause}",
+                                operation=f"{fn.__name__}()", info=info) from exc
     return wrapper
 
 

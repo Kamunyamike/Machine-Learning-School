@@ -357,6 +357,18 @@ sequenceDiagram
 * Navigation groups: **Learn** (Home, Learning Paths, AI Instructor), **Practice** (Dataset Workspace, Dataset Lab, Notebook Review), **Progress** (My Progress), **Settings** (Theme, Reset Session).
 * **Home** (`services/home_feed.py`): current learning path, current lesson with Continue Learning, one recommended next step chosen by rules (first lesson, low review score, unfinished dataset journey, first notebook review, first real dataset, next lesson), a recent-activity feed merged from lessons, generated datasets, uploads and reviews, and a progress overview.
 
+### 4.8 Error reporting and System Diagnostics
+
+* Every data-layer failure becomes a `DatabaseError` carrying the **operation** (e.g. `get_uploads()`) and an `ErrorInfo` from `database/errors.py`: exception type, PostgREST/Storage code, HTTP status and reason (recorded by an httpx response hook, because the SDK drops it), server message, likely cause and fix. It is logged with its traceback.
+* `components/errors.py` renders it: operation, error and cause always; a "Technical details" section; the full stack trace when `DEBUG_MODE = true`. Other uncaught page errors are friendly by default and show their trace in debug mode.
+* **Settings, System Diagnostics** (`database/diagnostics.py`), also reachable before onboarding:
+  - credential validation: presence, URL shape, key type and project match;
+  - `SELECT 1` via `health_check()`;
+  - a write-permission probe that RLS must allow and the CHECK constraint rejects, so nothing is written;
+  - every table and bucket;
+  - OpenAI.
+  It produces a copyable report with no secrets. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
 ---
 
 ## 5. Page flow diagram
