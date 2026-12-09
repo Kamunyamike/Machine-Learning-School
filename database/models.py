@@ -31,6 +31,10 @@ STATUSES = ("in_progress", "completed")
 BUCKET_NOTEBOOKS = "notebooks"
 BUCKET_DATASETS = "datasets"
 BUCKET_REPORTS = "reports"
+BUCKET_WORKSPACE = "workspace"
+BUCKETS = (BUCKET_NOTEBOOKS, BUCKET_DATASETS, BUCKET_REPORTS, BUCKET_WORKSPACE)
+UPLOAD_CONTENT_TYPES = {"csv": "text/csv; charset=utf-8", "parquet": "application/octet-stream",
+                        "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
 STUDENT_ID_RE = re.compile(r"^MLA-(\d{4})-(\d{4,})$")
 _LOOSE_ID_RE = re.compile(r"^MLA-?(\d{4})-?(\d{1,7})$")
@@ -164,7 +168,7 @@ def update_profile(student_id: str, /, **fields: Any) -> dict[str, Any] | None:
 def delete_profile(student_id: str) -> None:
     """Delete a learner, all their rows (cascade) and their stored files."""
     client = get_client()
-    keys: dict[str, list[str]] = {BUCKET_NOTEBOOKS: [], BUCKET_REPORTS: [], BUCKET_DATASETS: []}
+    keys: dict[str, list[str]] = {b: [] for b in BUCKETS}
     for r in get_reviews(student_id):
         if r.get("notebook_path"):
             keys[BUCKET_NOTEBOOKS].append(r["notebook_path"])
@@ -173,6 +177,9 @@ def delete_profile(student_id: str) -> None:
     for d in get_datasets(student_id):
         if d.get("storage_path"):
             keys[BUCKET_DATASETS].append(d["storage_path"])
+    for u in get_uploads(student_id):
+        if u.get("storage_path"):
+            keys[BUCKET_WORKSPACE].append(u["storage_path"])
     for bucket, paths in keys.items():
         if paths:
             client.storage.from_(bucket).remove(paths)
@@ -273,12 +280,54 @@ def get_datasets(student_id: str) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Uploaded datasets: Dataset Workspace (+ Storage)
+# ---------------------------------------------------------------------------
+
+@_db_call
+def save_upload(student_id: str, filename: str, file_format: str, profile: dict[str, Any],
+                data: bytes | None = None) -> dict[str, Any]:
+    """Store a learner's own dataset in the 'workspace' bucket and record its profile."""
+    if file_format not in UPLOAD_CONTENT_TYPES:
+        raise ValueError(f"Unsupported format: {file_format}")
+    client = get_client()
+    storage_path = None
+    if data is not None:
+        storage_path = storage_key(student_id, filename)
+        client.storage.from_(BUCKET_WORKSPACE).upload(
+            storage_path, data, {"content-type": UPLOAD_CONTENT_TYPES[file_format], "upsert": "true"})
+    row = {"student_id": student_id, "filename": filename, "file_format": file_format,
+           "rows": int(profile["rows"]), "columns": int(profile["columns"]), "profile": profile,
+           "journey_stage": 0, "storage_path": storage_path}
+    return client.table("uploaded_datasets").insert(row).execute().data[0]
+
+
+@_db_call
+def get_uploads(student_id: str) -> list[dict[str, Any]]:
+    """A learner's uploaded datasets, most recently used first."""
+    res = (get_client().table("uploaded_datasets").select("*")
+           .eq("student_id", student_id).order("updated_at", desc=True).execute())
+    return res.data
+
+
+@_db_call
+def set_upload_stage(student_id: str, upload_id: int, stage: int) -> dict[str, Any] | None:
+    """Save the learner's position (0-7) in the Dataset Journey for one upload."""
+    stage = int(stage)
+    if not 0 <= stage <= 7:
+        raise ValueError("Journey stage must be between 0 and 7.")
+    res = (get_client().table("uploaded_datasets")
+           .update({"journey_stage": stage, "updated_at": _now()})
+           .eq("id", upload_id).eq("student_id", student_id).execute())
+    return res.data[0] if res.data else None
+
+
+# ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
 
 @_db_call
 def download_file(bucket: str, path: str) -> bytes:
     """Download a stored object's bytes from one of the app's private buckets."""
-    if bucket not in (BUCKET_NOTEBOOKS, BUCKET_DATASETS, BUCKET_REPORTS):
+    if bucket not in BUCKETS:
         raise ValueError(f"Unknown bucket: {bucket}")
     return get_client().storage.from_(bucket).download(path)

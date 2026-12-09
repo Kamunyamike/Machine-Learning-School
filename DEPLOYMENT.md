@@ -22,21 +22,25 @@ This takes about 20 minutes. You need a GitHub account, a Supabase account (the 
 | `progress` | Lesson status, confidence score and reflection per learner |
 | `notebook_reviews` | Review score, full feedback JSON and links to stored files |
 | `generated_datasets` | Dataset Lab history with links to stored CSVs |
+| `uploaded_datasets` | Dataset Workspace uploads: profile (JSON), Dataset Journey step and file link |
 | `student_id_counters` | One row per year; the database uses it to hand out sequential IDs |
 
 The script also creates the function `allocate_student_id()`, turns on Row Level Security, and creates the storage buckets in step 3. It is safe to run again.
 
-> **Ran an earlier draft of the schema?** Run the `drop table …` line from the comment at the top of `schema.sql` first, then the whole script.
+> **Upgrading from the first V1 release?** Just run the current `schema.sql` again. It adds the `uploaded_datasets` table and the `workspace` bucket and keeps existing data.
+>
+> **Ran a pre-release draft of the schema?** Run the `drop table …` line from the comment at the top of `schema.sql` first, then the whole script.
 
 ## 3. Create the storage buckets
 
-`schema.sql` creates three **private** buckets for you. Check them under **Storage**:
+`schema.sql` creates four **private** buckets for you. Check them under **Storage**:
 
 | Bucket | Contents | Object path |
 |---|---|---|
 | `notebooks` | Uploaded `.ipynb` files | `MLA-2026-0001/<timestamp>_<file>.ipynb` |
 | `datasets` | Generated CSVs | `MLA-2026-0001/<timestamp>_<dataset>.csv` |
 | `reports` | Notebook review reports (Markdown) | `MLA-2026-0001/<timestamp>_<file>_review.md` |
+| `workspace` | Learners' own datasets (CSV, Excel, Parquet) | `MLA-2026-0001/<timestamp>_<file>` |
 
 If any bucket is missing, go to **Storage → New bucket**, enter the exact name above, leave **Public bucket off**, and click **Create**. No policies are needed, because the app uses the server-side secret key.
 
@@ -47,7 +51,7 @@ If any bucket is missing, go to **Storage → New bucket**, enter the exact name
 - **Secret key**: **Settings → API Keys** → **secret** key (`sb_secret_…`). On older projects you can use the legacy `service_role` key instead.
 - **OpenAI key**: https://platform.openai.com/api-keys
 
-> 🔐 Use the **secret** key, never the publishable/anon key. The app calls Supabase only from the Streamlit server, so the key never reaches the browser. RLS is on with no public policies, so the public key can access nothing.
+> Use the **secret** key, never the publishable/anon key. The app calls Supabase only from the Streamlit server, so the key never reaches the browser. RLS is on with no public policies, so the public key can access nothing.
 
 ### 4.2 Run locally in VS Code
 ```bash
@@ -98,20 +102,22 @@ git push -u origin main
 4. Click **Deploy**. The first build installs `requirements.txt` and takes a few minutes.
 5. **Restrict access (recommended for V1):** under **App → Settings → Sharing**, make the app private and invite your cohort by email. V1 has no login, and sequential Student IDs are easy to guess.
 
-The app reads `.streamlit/config.toml` (theme and a 5 MB upload limit) automatically. You can change secrets later under **App → Settings → Secrets**, and the app restarts.
+The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limit for datasets and a minimal toolbar) automatically. Notebooks are still limited to 5 MB by the app. You can change secrets later under **App → Settings → Secrets**, and the app restarts.
 
 ## 7. Verification checklist
 
-- [ ] The app opens on the onboarding page with **no** yellow "Demo mode" banner.
+- [ ] The app opens on the onboarding page with **no** "Demo mode" notice, in the Dark Blue theme, with no emojis anywhere.
 - [ ] Onboarding: name → goal → experience → 12-question readiness check → results with a recommended path → Student ID `MLA-<year>-0001`.
 - [ ] Supabase **Table Editor → users_profile** shows that learner with `readiness` filled in, and `student_id_counters` shows the current year.
 - [ ] A second learner gets `MLA-<year>-0002`.
-- [ ] **AI Instructor:** the header shows path › module › lesson; the first reply asks you a question before explaining; there is no blue "Offline AI" banner.
+- [ ] **AI Instructor:** the lesson focus shows path, module and lesson; the first reply asks you a question before explaining; there is no "Offline AI mode" notice.
 - [ ] **Learning Paths:** marking a lesson complete adds a `progress` row.
 - [ ] **Dataset Lab:** generating a dataset shows learning objectives, adds a `generated_datasets` row, and adds a CSV under **Storage → datasets → MLA-…/**.
 - [ ] **Notebook Review:** uploading `assets/sample_notebook.ipynb` shows the Step 1 static analysis (12/12 workflow steps); **Get feedback** adds a `notebook_reviews` row and files in the `notebooks` and `reports` buckets.
+- [ ] **Dataset Workspace:** uploading a CSV or Excel file shows rows, columns, missing values and summary statistics. **Learn using this dataset** adds an `uploaded_datasets` row and a file under **Storage → workspace → MLA-…/**, and the AI Instructor opens with "Let's explore your dataset together." Clicking **Next step** moves the Dataset Journey and updates `journey_stage`.
 - [ ] **My Progress:** charts render and badges update.
-- [ ] **Switch learner** → "I have a Student ID" → your ID restores your progress.
+- [ ] **Settings → Theme:** Light switches every page; **Focus mode** in the sidebar hides it and **Exit focus mode** brings it back.
+- [ ] **Settings → Reset Session** → "I have a Student ID" → your ID restores your progress.
 
 ---
 
@@ -121,7 +127,7 @@ The app reads `.streamlit/config.toml` (theme and a 5 MB upload limit) automatic
 |---|---|
 | Rotate keys | Create a new secret key in Supabase → update Streamlit **Secrets** → delete the old key |
 | Learner lost their Student ID | Table Editor → `users_profile` → filter by `student_name` → read `student_id` |
-| Delete a learner | Learner: **My Progress → Learning settings & data**. Admin: delete their `users_profile` row (the cascade removes the rest) and their `MLA-…` folder in each bucket |
+| Delete a learner | Learner: **My Progress → Learning goal and data**. Admin: delete their `users_profile` row (the cascade removes the rest) and their `MLA-…` folder in each bucket |
 | Back up | **Database → Backups** (paid plans) or `pg_dump` with the connection string |
 | Free-tier pausing | Free Supabase projects pause when inactive; resume them from the dashboard |
 | OpenAI spend | Set a monthly limit in the OpenAI dashboard |
@@ -130,11 +136,13 @@ The app reads `.streamlit/config.toml` (theme and a 5 MB upload limit) automatic
 
 | Symptom | Fix |
 |---|---|
-| Yellow **Demo mode** banner | `SUPABASE_URL`/`SUPABASE_KEY` missing or misspelled in secrets |
+| **Demo mode** notice | `SUPABASE_URL`/`SUPABASE_KEY` missing or misspelled in secrets |
 | "Couldn't reach the learning database (APIError)" | `schema.sql` not run, or the publishable/anon key was used instead of the secret key |
 | "…(ConnectError / ProxyError)" | Project paused or wrong URL |
 | `permission denied for function allocate_student_id` | You used the anon key; switch to the secret/service_role key |
 | `Invalid JWT` with an `sb_secret_` key | Run `pip install -U supabase`; if it persists, use the legacy `service_role` key |
-| Blue **Offline AI** banner | `OPENAI_API_KEY` missing or invalid |
+| **Offline AI mode** notice | `OPENAI_API_KEY` missing or invalid |
 | `RateLimitError` / `insufficient_quota` | Add billing or raise limits on your OpenAI account |
 | `ModuleNotFoundError` on Streamlit Cloud | `requirements.txt` must be next to `app.py` |
+| `relation "uploaded_datasets" does not exist` | Re-run the current `schema.sql` (it is safe to re-run) |
+| Excel or Parquet upload fails to read | Check that `openpyxl` and `pyarrow` are in `requirements.txt` |

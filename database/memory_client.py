@@ -48,13 +48,14 @@ STUDENT_ID_RE = re.compile(r"^MLA-[0-9]{4}-[0-9]{4,}$")
 def format_student_id(year: int, number: int) -> str:
     """Same format as allocate_student_id() in schema.sql: MLA-2026-0001."""
     return f"MLA-{year:04d}-{number:04d}"
-CHILD_TABLES = ("progress", "notebook_reviews", "generated_datasets")
+CHILD_TABLES = ("progress", "notebook_reviews", "generated_datasets", "uploaded_datasets")
 DEFAULTS = {
     "users_profile": {"level": "Beginner", "learning_path": None,
                       "recommended_path": None, "readiness": None},
     "progress": {"status": "in_progress", "score": None, "reflection": None},
     "notebook_reviews": {"notebook_path": None, "report_path": None},
     "generated_datasets": {"storage_path": None},
+    "uploaded_datasets": {"storage_path": None, "journey_stage": 0},
 }
 
 

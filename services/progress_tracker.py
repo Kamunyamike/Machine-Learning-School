@@ -24,7 +24,6 @@ LEVEL_ORDER = models.LEVELS  # ["Beginner", "Intermediate", "Advanced"]
 class Badge:
     """A skill badge and the rule that decides whether it is earned."""
     id: str
-    icon: str
     name: str
     description: str
     rule: Callable[[dict[str, Any]], bool]
@@ -40,29 +39,33 @@ def _lesson_done(s: dict[str, Any], lesson_id: str) -> bool:
 
 
 BADGES: list[Badge] = [
-    Badge("first_step", "🌱", "First Step", "Complete your first lesson",
+    Badge("first_step", "First Step", "Complete your first lesson",
           lambda s: s["lessons_completed"] >= 1),
-    Badge("committed", "📚", "Committed Learner", "Complete 5 lessons",
+    Badge("committed", "Committed Learner", "Complete 5 lessons",
           lambda s: s["lessons_completed"] >= 5),
-    Badge("scholar", "🎓", "Scholar", "Complete 15 lessons",
+    Badge("scholar", "Scholar", "Complete 15 lessons",
           lambda s: s["lessons_completed"] >= 15),
-    Badge("data_janitor", "🧹", "Data Janitor", "Finish both Data Cleaning lessons",
+    Badge("data_janitor", "Data Janitor", "Finish both Data Cleaning lessons",
           lambda s: _lesson_done(s, "ml-02-01") and _lesson_done(s, "ml-02-02")),
-    Badge("encoder", "🔢", "Encoding Expert", "Finish the Encoding module",
+    Badge("encoder", "Encoding Expert", "Finish the Encoding module",
           lambda s: all(_lesson_done(s, x) for x in ("ml-03-01", "ml-03-02", "ml-03-03"))),
-    Badge("regulariser", "⚖️", "Regulariser", "Finish Ridge and Lasso",
+    Badge("regulariser", "Regulariser", "Finish Ridge and Lasso",
           lambda s: _lesson_done(s, "ml-08-01") and _lesson_done(s, "ml-09-01")),
-    Badge("data_explorer", "🧪", "Data Explorer", "Generate 3 practice datasets",
+    Badge("data_explorer", "Data Explorer", "Generate 3 practice datasets",
           lambda s: s["datasets_generated"] >= 3),
-    Badge("all_domains", "🌍", "Domain Hopper", "Generate datasets in 4 different domains",
+    Badge("all_domains", "Domain Hopper", "Generate datasets in 4 different domains",
           lambda s: s["domains_used"] >= 4),
-    Badge("first_review", "📝", "Feedback Seeker", "Submit your first notebook for review",
+    Badge("own_data", "Own Data", "Explore your own dataset in the Dataset Workspace",
+          lambda s: s.get("datasets_uploaded", 0) >= 1),
+    Badge("full_journey", "Full Journey", "Reach step 8 of the Dataset Journey",
+          lambda s: s.get("journey_steps_reached", 0) >= 8),
+    Badge("first_review", "Feedback Seeker", "Submit your first notebook for review",
           lambda s: s["notebooks_reviewed"] >= 1),
-    Badge("high_scorer", "🏆", "High Scorer", "Score 80+ on a notebook review",
+    Badge("high_scorer", "High Scorer", "Score 80+ on a notebook review",
           lambda s: s["best_review_score"] >= 80),
-    Badge("pythonista", "🐍", "Pythonista", "Complete Python Foundations",
+    Badge("pythonista", "Pythonista", "Complete Python Foundations",
           lambda s: _path_done(s, "python_foundations")),
-    Badge("ml_engineer", "🤖", "ML Practitioner", "Complete the Machine Learning path",
+    Badge("ml_engineer", "ML Practitioner", "Complete the Machine Learning path",
           lambda s: _path_done(s, "machine_learning")),
 ]
 
@@ -71,7 +74,7 @@ MILESTONES = [
     (5, "5 lessons completed"),
     (10, "10 lessons completed"),
     (20, "20 lessons completed"),
-    (30, "30 lessons completed - almost the whole school!"),
+    (30, "30 lessons completed: the full curriculum"),
 ]
 
 
@@ -154,6 +157,7 @@ def get_summary(student_id: str) -> dict[str, Any]:
     progress = models.get_progress(student_id)
     datasets = models.get_datasets(student_id)
     reviews = models.get_reviews(student_id)
+    uploads = models.get_uploads(student_id)
 
     completed = [r for r in progress if r["status"] == "completed"]
     completed_ids = {r["lesson"] for r in completed}
@@ -179,6 +183,8 @@ def get_summary(student_id: str) -> dict[str, Any]:
         "datasets_generated": len(datasets),
         "domains_used": len({d["domain"] for d in datasets}),
         "notebooks_reviewed": len(reviews),
+        "datasets_uploaded": len(uploads),
+        "journey_steps_reached": max((u["journey_stage"] + 1 for u in uploads), default=0),
         "avg_review_score": round(sum(scores) / len(scores)) if scores else 0,
         "best_review_score": max(scores) if scores else 0,
         "avg_confidence": (round(sum(r["score"] or 0 for r in completed) / len(completed))
@@ -186,9 +192,10 @@ def get_summary(student_id: str) -> dict[str, Any]:
         "progress_rows": progress,
         "datasets": datasets,
         "reviews": reviews,
+        "uploads": uploads,
     }
     summary["badges"] = [
-        {"id": b.id, "icon": b.icon, "name": b.name, "description": b.description,
+        {"id": b.id, "name": b.name, "description": b.description,
          "earned": bool(b.rule(summary))}
         for b in BADGES
     ]

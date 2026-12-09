@@ -23,7 +23,7 @@ from database import models
 
 IDENTITY_KEYS = ("student_id", "student_name", "goal", "level", "learning_path")
 _TRANSIENT_KEYS = ("lp_path", "lp_lesson", "chats", "instructor_ctx", "lab_dataset",
-                   "last_review", "onboarding")
+                   "last_review", "onboarding", "active_dataset", "ws_view", "ws_last_upload")
 
 
 @contextmanager
@@ -32,7 +32,7 @@ def db_guard() -> Iterator[None]:
     try:
         yield
     except models.DatabaseError as exc:
-        st.error(f"⚠️ {exc}")
+        st.error(str(exc))
         st.stop()
 
 
@@ -45,7 +45,7 @@ def start_session(profile: dict[str, Any]) -> None:
 
 
 def end_session() -> None:
-    """Forget the current learner (\"Switch learner\"). Saved data is untouched."""
+    """Forget the current learner and session state. Saved data is untouched."""
     st.session_state.clear()
 
 
@@ -67,9 +67,6 @@ def require_learner() -> dict[str, Any]:
     Pages are only registered after onboarding (see app.py), so the
     not-onboarded branch is a safety net.
     """
-    from components.ui import inject_css
-
-    inject_css()
     if not is_onboarded():
         st.info("Complete onboarding on the welcome page to start learning.")
         st.stop()

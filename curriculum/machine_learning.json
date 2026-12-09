@@ -6,7 +6,6 @@
     {
       "id": "python_foundations",
       "title": "Python Foundations",
-      "icon": "🐍",
       "level": "Beginner",
       "estimated_hours": 20,
       "prerequisites": [],
@@ -133,7 +132,6 @@
     {
       "id": "data_analysis",
       "title": "Data Analysis",
-      "icon": "📊",
       "level": "Beginner",
       "estimated_hours": 25,
       "prerequisites": [
@@ -262,7 +260,6 @@
     {
       "id": "machine_learning",
       "title": "Machine Learning",
-      "icon": "🤖",
       "level": "Intermediate",
       "estimated_hours": 40,
       "prerequisites": [
@@ -699,7 +696,6 @@
     {
       "id": "deep_learning",
       "title": "Deep Learning",
-      "icon": "🧠",
       "level": "Advanced",
       "estimated_hours": 35,
       "prerequisites": [
@@ -829,7 +825,6 @@
     {
       "id": "ai_engineering",
       "title": "AI Engineering",
-      "icon": "🚀",
       "level": "Advanced",
       "estimated_hours": 30,
       "prerequisites": [

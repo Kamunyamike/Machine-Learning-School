@@ -197,7 +197,7 @@ def path_progress(path_id: str, completed_ids: set[str]) -> dict[str, Any]:
     modules = module_progress(path_id, completed_ids)
     done = sum(m["completed"] for m in modules)
     total = sum(m["total"] for m in modules)
-    return {"path_id": path_id, "title": path["title"], "icon": path.get("icon", ""),
+    return {"path_id": path_id, "title": path["title"],
             "completed": done, "total": total, "pct": _pct(done, total),
             "modules_completed": sum(m["is_complete"] for m in modules),
             "modules_total": len(modules), "modules": modules}

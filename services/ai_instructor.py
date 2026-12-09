@@ -7,6 +7,10 @@ Every request carries the learner's CURRENT LEARNING CONTEXT:
     * what has already been covered and what comes next
 plus alignment rules that keep answers anchored to that lesson.
 
+When the learner has an active dataset (Dataset Workspace), the prompt also
+carries the dataset profile, columns and sample rows, and the instructor
+teaches the lesson with the learner's own data (services/dataset_mentor.py).
+
 The page keeps the conversation in ``st.session_state`` (one thread per lesson);
 this module is stateless.
 """
@@ -16,6 +20,7 @@ from __future__ import annotations
 from typing import Any, Iterator
 
 from services import curriculum_manager as cm
+from services import dataset_mentor as dm
 from services.openai_client import get_client, get_model
 from services.prompts import (
     INSTRUCTOR_SYSTEM_PROMPT,
@@ -58,8 +63,10 @@ def lesson_context(lesson: dict[str, Any], completed_ids: set[str] | None = None
 
 
 def build_system_prompt(lesson: dict[str, Any], learner: dict[str, Any] | None = None,
-                        completed_ids: set[str] | None = None) -> str:
-    """System prompt = teaching style + learner + current path/module/lesson + alignment rules."""
+                        completed_ids: set[str] | None = None,
+                        dataset: dict[str, Any] | None = None) -> str:
+    """System prompt = teaching style + learner + current path/module/lesson + alignment rules
+    (+ the learner's dataset profile and journey step when ``dataset`` is given)."""
     learner = learner or {}
     ctx = lesson_context(lesson, completed_ids)
     later = ctx["later_lessons"]
@@ -84,14 +91,17 @@ def build_system_prompt(lesson: dict[str, Any], learner: dict[str, Any] | None =
             later_lessons=", ".join(later[:4]) or "none (last lesson)",
             next_lesson=later[0] if later else "the next learning path",
         ),
+        dm.dataset_context(dataset["profile"], dataset.get("stage", 0), lesson) if dataset else "",
     ])
 
 
 def build_messages(history: list[dict[str, str]], lesson: dict[str, Any],
                    learner: dict[str, Any] | None = None,
-                   completed_ids: set[str] | None = None) -> list[dict[str, str]]:
+                   completed_ids: set[str] | None = None,
+                   dataset: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """OpenAI chat messages: lesson-aware system prompt + the last turns of the conversation."""
-    messages = [{"role": "system", "content": build_system_prompt(lesson, learner, completed_ids)}]
+    messages = [{"role": "system",
+                 "content": build_system_prompt(lesson, learner, completed_ids, dataset)}]
     for m in history[-MAX_HISTORY_MESSAGES:]:
         if m.get("role") in ("user", "assistant") and m.get("content"):
             messages.append({"role": m["role"], "content": m["content"]})
@@ -99,32 +109,40 @@ def build_messages(history: list[dict[str, str]], lesson: dict[str, Any],
 
 
 def welcome_message(lesson: dict[str, Any], learner: dict[str, Any] | None = None,
-                    completed_ids: set[str] | None = None) -> str:
+                    completed_ids: set[str] | None = None,
+                    dataset: dict[str, Any] | None = None) -> str:
     """Opening message that names the path, module and lesson and asks a first question."""
-    name = (learner or {}).get("student_name", "there").split()[0]
+    if dataset:
+        return dm.welcome_message(dataset["profile"], dataset.get("stage", 0), lesson, learner)
+    name = ((learner or {}).get("student_name") or "there").split()[0]
     ctx = lesson_context(lesson, completed_ids)
-    resume = " (you've completed this one, so let's revise it)" if ctx["lesson_status"] == "completed" else ""
+    resume = " You've completed this one, so let's revise it." if ctx["lesson_status"] == "completed" else ""
     return (
-        f"Hi {name}! 👋 We're on **{ctx['path_title']} › Module {ctx['module_number']}: "
-        f"{ctx['module_title']} › {ctx['lesson_title']}**{resume}.\n\n"
-        f"🎯 Today's objective: {lesson['objective']}\n\n"
+        f"Hi {name}. We're on **{ctx['path_title']}, Module {ctx['module_number']}: "
+        f"{ctx['module_title']}, {ctx['lesson_title']}**.{resume}\n\n"
+        f"Objective: {lesson['objective']}\n\n"
         f"Before I explain anything: **{lesson['reflection']}** "
-        "Take a guess, there are no wrong answers at this stage."
+        "Take a guess; there are no wrong answers at this stage."
     )
 
 
 def stream_reply(history: list[dict[str, str]], lesson: dict[str, Any],
                  learner: dict[str, Any] | None = None,
-                 completed_ids: set[str] | None = None) -> Iterator[str]:
+                 completed_ids: set[str] | None = None,
+                 dataset: dict[str, Any] | None = None) -> Iterator[str]:
     """Yield the reply in chunks, suitable for ``st.write_stream``."""
     client = get_client()
+    question = history[-1]["content"] if history else ""
     if client is None:
-        yield offline_reply(history[-1]["content"] if history else "", lesson)
+        if dataset:
+            yield dm.offline_reply(question, dataset["profile"], dataset.get("stage", 0), lesson)
+        else:
+            yield offline_reply(question, lesson)
         return
     try:
         stream = client.chat.completions.create(
             model=get_model(),
-            messages=build_messages(history, lesson, learner, completed_ids),
+            messages=build_messages(history, lesson, learner, completed_ids, dataset),
             temperature=0.6,
             max_tokens=900,
             stream=True,
@@ -133,7 +151,7 @@ def stream_reply(history: list[dict[str, str]], lesson: dict[str, Any],
             if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content
     except Exception as exc:  # network, quota, invalid key...
-        yield ("⚠️ I couldn't reach the AI service just now "
+        yield ("I couldn't reach the AI service just now "
                f"(`{type(exc).__name__}`). Please try again in a moment.")
 
 

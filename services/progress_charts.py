@@ -2,7 +2,8 @@
 
 Every function takes the summary from ``progress_tracker.get_summary()`` and
 returns a ``plotly.graph_objects.Figure``, or ``None`` when there is nothing to
-plot yet (the page then shows a friendly hint instead).
+plot yet (the page then shows a short hint instead). Colours here are only
+placeholders: components.theme_manager.style_figure maps them to the theme.
 """
 
 from __future__ import annotations
@@ -13,15 +14,15 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
-BRAND = "#4F46E5"
-SKY = "#0EA5E9"
-GREEN = "#10B981"
+BRAND = "#4f8cff"
+SKY = "#64b5f6"
+GREEN = "#2ea043"
 LAYOUT: dict[str, Any] = {"height": 340, "margin": {"l": 0, "r": 10, "t": 40, "b": 0}}
 
 
 def completion_by_path(summary: dict[str, Any]) -> go.Figure:
     """Horizontal bars: % of lessons completed in each learning path."""
-    df = pd.DataFrame([{"Path": f"{p['icon']} {p['title']}", "Completion %": p["pct"],
+    df = pd.DataFrame([{"Path": p['title'], "Completion %": p["pct"],
                         "Lessons": f"{p['completed']}/{p['total']}"}
                        for p in summary["paths"].values()])
     fig = px.bar(df, x="Completion %", y="Path", orientation="h", text="Lessons",

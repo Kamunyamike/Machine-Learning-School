@@ -10,7 +10,11 @@
 --
 -- If you ran an EARLIER DRAFT of this schema, reset first (V1 is not live yet):
 --   drop table if exists public.progress, public.notebook_reviews,
---     public.generated_datasets, public.users_profile, public.student_id_counters cascade;
+--     public.generated_datasets, public.uploaded_datasets, public.users_profile,
+--     public.student_id_counters cascade;
+--
+-- Upgrading from the first V1 release: just re-run this file. It adds the
+-- uploaded_datasets table and the 'workspace' bucket and leaves your data alone.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -117,9 +121,27 @@ create table if not exists public.generated_datasets (
     created_at    timestamptz not null default now()
 );
 
+-- Learner's own datasets (Dataset Workspace). profile = dataset_profiler output;
+-- journey_stage = 0..7 position in the 8-step guided Dataset Journey.
+create table if not exists public.uploaded_datasets (
+    id            bigint generated always as identity primary key,
+    student_id    text        not null
+                  references public.users_profile (student_id) on delete cascade,
+    filename      text        not null,
+    file_format   text        not null check (file_format in ('csv', 'excel', 'parquet')),
+    rows          integer     not null check (rows > 0),
+    columns       integer     not null check (columns > 0),
+    profile       jsonb       not null,
+    journey_stage integer     not null default 0 check (journey_stage between 0 and 7),
+    storage_path  text,         -- object key in the 'workspace' bucket
+    created_at    timestamptz not null default now(),
+    updated_at    timestamptz not null default now()
+);
+
 create index if not exists progress_student_idx on public.progress (student_id);
 create index if not exists reviews_student_idx  on public.notebook_reviews (student_id, created_at desc);
 create index if not exists datasets_student_idx on public.generated_datasets (student_id, created_at desc);
+create index if not exists uploads_student_idx  on public.uploaded_datasets (student_id, updated_at desc);
 
 -- -----------------------------------------------------------------------------
 -- 5. Row Level Security
@@ -132,6 +154,7 @@ alter table public.users_profile      enable row level security;
 alter table public.progress           enable row level security;
 alter table public.notebook_reviews   enable row level security;
 alter table public.generated_datasets enable row level security;
+alter table public.uploaded_datasets  enable row level security;
 
 -- -----------------------------------------------------------------------------
 -- 6. Storage buckets (private). Object keys: <student_id>/<timestamp>_<file>
@@ -139,5 +162,6 @@ alter table public.generated_datasets enable row level security;
 insert into storage.buckets (id, name, public)
 values ('notebooks', 'notebooks', false),
        ('datasets',  'datasets',  false),
-       ('reports',   'reports',   false)
+       ('reports',   'reports',   false),
+       ('workspace', 'workspace', false)
 on conflict (id) do nothing;

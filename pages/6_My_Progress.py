@@ -5,7 +5,8 @@ import streamlit as st
 from components import session
 from components.session import db_guard, require_learner
 from components.onboarding import assessment_form, result_summary
-from components.ui import fmt_date, hero
+from components import ui
+from components.ui import fmt_date
 from database import models
 from services import curriculum_manager as cm
 from services import progress_charts as charts
@@ -19,16 +20,18 @@ with db_guard():
     s = pt.get_summary(sid)
     profile = models.get_profile(sid)
 
-hero("📈 My Progress",
-     f"{name} · {sid} · {learner['level']} learner · 🎯 {learner['goal']} · "
-     f"learning since {fmt_date(profile['created_at'])}")
+ui.page_header("My Progress",
+               f"{name}, {learner['level']} learner. Goal: {learner['goal']}. "
+               f"Learning since {fmt_date(profile['created_at'])}.", eyebrow=f"Progress  /  {sid}")
 
-c = st.columns(5)
-c[0].metric("Lessons completed", f"{s['lessons_completed']}/{s['lessons_total']}")
-c[1].metric("Completion", f"{s['overall_pct']}%")
-c[2].metric("Datasets generated", s["datasets_generated"])
-c[3].metric("Notebook reviews", s["notebooks_reviewed"])
-c[4].metric("Best review score", f"{s['best_review_score']}/100" if s["notebooks_reviewed"] else "-")
+ui.render_cards([
+    ui.stat_card("Completion", f"{s['overall_pct']}%",
+                 f"{s['lessons_completed']} of {s['lessons_total']} lessons", pct=s["overall_pct"]),
+    ui.stat_card("Datasets", s["datasets_generated"] + s["datasets_uploaded"],
+                 f"{s['datasets_generated']} generated, {s['datasets_uploaded']} uploaded"),
+    ui.stat_card("Notebook reviews", s["notebooks_reviewed"]),
+    ui.stat_card("Best review score", f"{s['best_review_score']}" if s["notebooks_reviewed"] else "None yet"),
+])
 
 HINTS = {"activity": "Complete a lesson to see your learning timeline here.",
          "skills": "Skills appear here as you complete lessons.",
@@ -38,12 +41,12 @@ HINTS = {"activity": "Complete a lesson to see your learning timeline here.",
 def show(fig, key: str, hint: str) -> None:
     """Render a Plotly figure from services.progress_charts, or a hint when it is empty."""
     if fig is None:
-        st.info(hint)
+        st.caption(hint)
     else:
-        st.plotly_chart(fig, key=key)
+        ui.chart(fig, key=key)
 
 
-st.divider()
+ui.section("Charts")
 left, right = st.columns(2)
 with left:
     show(charts.completion_by_path(s), "paths_chart", "")
@@ -62,37 +65,36 @@ with right:
     show(charts.module_completion(cm.path_progress(active, s["completed_ids"])),
          "modules_chart", "")
 
-st.divider()
 earned = sum(b["earned"] for b in s["badges"])
-st.subheader(f"🏅 Skill badges ({earned}/{len(s['badges'])})")
-for start in range(0, len(s["badges"]), 6):
-    cols = st.columns(6)
-    for col, b in zip(cols, s["badges"][start: start + 6]):
-        col.markdown(f"<div class='mm-badge {'' if b['earned'] else 'locked'}'>"
-                     f"<div class='icon'>{b['icon']}</div><b>{b['name']}</b>"
-                     f"<div class='mm-muted'>{b['description']}</div></div>", unsafe_allow_html=True)
+ui.section(f"Skill badges: {earned} of {len(s['badges'])} earned")
+half = (len(s["badges"]) + 1) // 2
+for col, badges in zip(st.columns(2, gap="large"), (s["badges"][:half], s["badges"][half:])):
+    col.html("<ul class='mm-list'>" + "".join(
+        f"<li><span><span class='mm-dot {'done' if b['earned'] else ''}'></span>"
+        f"<strong>{ui.esc(b['name'])}</strong></span>"
+        f"<span class='mm-meta'>{ui.esc(b['description'])}</span></li>" for b in badges) + "</ul>")
 
-st.divider()
-left, right = st.columns(2)
+left, right = st.columns(2, gap="large")
 with left:
-    st.subheader("🚩 Milestones")
-    for m in s["milestones"]:
-        st.markdown(f"{'✅' if m['reached'] else '⬜'} {m['label']}")
+    ui.section("Milestones")
+    st.html("<ul class='mm-list'>" + "".join(
+        f"<li><span><span class='mm-dot {'done' if m['reached'] else ''}'></span>{ui.esc(m['label'])}</span>"
+        f"<span class='mm-meta'>{'Reached' if m['reached'] else ''}</span></li>"
+        for m in s["milestones"]) + "</ul>")
     nxt = next((m for m in s["milestones"] if not m["reached"]), None)
     if nxt:
         st.caption(f"{nxt['threshold'] - s['lessons_completed']} more lesson(s) to the next milestone.")
 with right:
-    st.subheader("📓 Reflection journal")
+    ui.section("Reflection journal")
     reflections = [r for r in s["progress_rows"] if r.get("reflection")]
     if not reflections:
         st.caption("Your lesson reflections will be collected here.")
     for r in reversed(reflections[-10:]):
         lesson = cm.get_lesson(r["lesson"])
-        with st.expander(f"{lesson['title'] if lesson else r['lesson']} · {fmt_date(r['updated_at'])}"):
+        with st.expander(f"{lesson['title'] if lesson else r['lesson']}  ({fmt_date(r['updated_at'])})"):
             st.write(r["reflection"])
 
-st.divider()
-st.subheader("🧭 Learning readiness")
+ui.section("Learning readiness")
 readiness = learner.get("readiness")
 if readiness:
     st.caption(f"Assessment taken {fmt_date(readiness.get('taken_at'))}")
@@ -105,7 +107,7 @@ if readiness:
 else:
     st.caption("You haven't taken the readiness assessment yet.")
 if not st.session_state.get("retaking"):
-    if st.button("🔁 Retake the readiness assessment"):
+    if st.button("Retake the readiness assessment"):
         st.session_state["retaking"] = True
         st.rerun()
 else:
@@ -122,8 +124,8 @@ else:
         st.session_state["retaking"] = False
         st.rerun()
 
-st.divider()
-with st.expander("⚙️ Learning settings & data"):
+ui.section("Settings")
+with st.expander("Learning goal and data"):
     goals = list(cm.GOALS)
     new_goal = st.selectbox("Learning goal", goals,
                             index=goals.index(learner["goal"]) if learner["goal"] in goals else 0)

@@ -3,9 +3,9 @@ it against the six-criterion rubric with the OpenAI API.
 
 Pipeline::
 
-    bytes ──parse_notebook──▶ ParsedNotebook ──static_analysis.analyze_notebook──▶ analysis (JSON)
+    bytes ──parse_notebook──> ParsedNotebook ──static_analysis.analyze_notebook──> analysis (JSON)
                                      │                                               │
-                                     └──── notebook_to_text ─────────────────────────┴──▶ AI (JSON mode) ──▶ report
+                                     └──── notebook_to_text ─────────────────────────┴──> AI (JSON mode) ──> report
                                                                           (offline: heuristic_rubric on the same analysis)
 
 The final score is always computed here from the rubric with fixed weights,
@@ -409,7 +409,7 @@ def report_markdown(filename: str, report: dict[str, Any], student_name: str = "
         if cov["missing_steps"]:
             lines.append("Missing: " + ", ".join(s.replace("_", " ") for s in cov["missing_steps"]))
         if analysis["risks"].get("leakage_detail"):
-            lines.append(f"⚠️ {analysis['risks']['leakage_detail']}")
+            lines.append(f"Warning: {analysis['risks']['leakage_detail']}")
     nxt = report.get("recommended_next_lesson")
     if nxt:
         lines += ["", "## Recommended Next Lesson", f"{nxt['title']} ({nxt['path_title']})"]

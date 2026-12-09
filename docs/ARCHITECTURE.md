@@ -27,16 +27,17 @@ flowchart LR
         direction TB
         APP["app.py<br/>navigation"]
         ONB["components/onboarding.py<br/>about you → readiness check<br/>→ results → Student ID"]
-        SS[["st.session_state<br/>student_id · student_name · goal<br/>level · learning_path · chats"]]
-        PAGES["pages/1-6"]
-        SVC["services/<br/>ai_instructor · notebook_reviewer · static_analysis<br/>dataset_generator · templates_* · domains_*<br/>readiness_assessment · progress_tracker · progress_charts<br/>curriculum_manager · prompts · openai_client"]
+        SS[["st.session_state<br/>student_id · student_name · goal · level<br/>learning_path · chats · active_dataset<br/>theme · focus_mode"]]
+        THM["components/theme_manager.py<br/>Dark Blue / Light · Focus Mode"]
+        PAGES["pages/1-7 + Settings"]
+        SVC["services/<br/>ai_instructor · dataset_mentor · dataset_profiler<br/>notebook_reviewer · static_analysis<br/>dataset_generator · templates_* · domains_*<br/>readiness_assessment · progress_tracker · progress_charts<br/>home_feed · curriculum_manager · prompts · openai_client"]
         DBL["database/<br/>models.py (all data access)<br/>supabase_client.py (connection)"]
         CUR[["curriculum/machine_learning.json<br/>(all 5 paths)"]]
     end
 
     subgraph SB["Supabase"]
-        PG[("PostgreSQL<br/>users_profile · progress<br/>notebook_reviews · generated_datasets")]
-        ST[("Storage (private buckets)<br/>notebooks · datasets · reports")]
+        PG[("PostgreSQL<br/>users_profile · progress · notebook_reviews<br/>generated_datasets · uploaded_datasets")]
+        ST[("Storage (private buckets)<br/>notebooks · datasets · reports · workspace")]
     end
 
     OAI(["OpenAI API"])
@@ -44,6 +45,7 @@ flowchart LR
 
     U <-->|HTTPS / websocket| APP
     APP --> ONB --> SS
+    APP --> THM
     APP --> PAGES
     PAGES --> SVC
     PAGES --> DBL
@@ -64,7 +66,8 @@ flowchart LR
 4. **Deterministic before generative:** the readiness assessment and notebook static analysis are pure Python and are computed first. The LLM receives their results as facts.
 5. **Secrets only from `st.secrets`.** The Supabase key stays server-side.
 6. **Nothing is stored permanently on local disk.** Files are processed in memory and stored in Supabase Storage.
-7. **Graceful degradation:** with no OpenAI key, the app uses curriculum-based and rule-based fallbacks. With no Supabase secrets, it runs in a labelled **demo mode** (an in-memory store with the same API).
+7. **Calm, professional interface:** no emojis anywhere; two themes (Dark Blue default, Light) from one set of design tokens; typography and whitespace instead of borders and badges (§4.7). A test fails the build if an emoji appears in UI source, curriculum or docs.
+8. **Graceful degradation:** with no OpenAI key, the app uses curriculum-based and rule-based fallbacks. With no Supabase secrets, it runs in a labelled **demo mode** (an in-memory store with the same API).
 
 ---
 
@@ -92,6 +95,7 @@ erDiagram
     users_profile ||--o{ progress : "student_id"
     users_profile ||--o{ notebook_reviews : "student_id"
     users_profile ||--o{ generated_datasets : "student_id"
+    users_profile ||--o{ uploaded_datasets : "student_id"
 
     users_profile {
         bigint id PK
@@ -135,6 +139,19 @@ erDiagram
         text storage_path "Storage key"
         timestamptz created_at
     }
+    uploaded_datasets {
+        bigint id PK
+        text student_id FK
+        text filename
+        text file_format "csv | excel | parquet"
+        int rows
+        int columns
+        jsonb profile "dataset_profiler output"
+        int journey_stage "0-7, Dataset Journey step"
+        text storage_path "Storage key"
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
 
 Foreign keys use `ON DELETE CASCADE`, so deleting a profile removes the learner's rows. RLS is enabled with no policies, so the public key can access nothing.
@@ -144,6 +161,9 @@ Foreign keys use `ON DELETE CASCADE`, so deleting a profile removes the learner'
 | `notebooks` | `<student_id>/<UTC timestamp>_<filename>.ipynb` |
 | `reports` | `<student_id>/<UTC timestamp>_<filename>_review.md` |
 | `datasets` | `<student_id>/<UTC timestamp>_<dataset_name>.csv` |
+| `workspace` | `<student_id>/<UTC timestamp>_<filename>` (learner's own CSV, Excel or Parquet) |
+
+**Upgrading an existing project:** re-run `schema.sql`. It is idempotent and adds `uploaded_datasets` and the `workspace` bucket without touching existing data.
 
 ---
 
@@ -299,6 +319,44 @@ The analysis uses the AST, so text in comments or strings never counts as a dete
 
 **Linked survey panel:** Baseline, Midline and Endline draw from one household panel seeded by the dataset seed. **The same seed gives the same households across rounds.** Follow-up rounds have realistic attrition (6% at midline, 11% at endline) plus replacement households, and treatment households receive a built-in income effect, so a difference-in-differences analysis recovers a positive impact. The Lab always shows the seed it used and puts it in the file name.
 
+### 4.6 Dataset Workspace and the AI Dataset Mentor
+
+```mermaid
+sequenceDiagram
+    participant L as Learner
+    participant W as 7 · Dataset Workspace
+    participant P as dataset_profiler
+    participant M as models
+    participant I as 3 · AI Instructor
+    participant DM as dataset_mentor
+    participant O as OpenAI
+    L->>W: upload CSV / Excel / Parquet (or sample, or Dataset Lab file)
+    W->>P: read_dataset + profile_dataset (in memory)
+    P-->>W: kinds, missing, stats, IQR outliers, targets, warnings, sample rows
+    L->>W: Learn using this dataset
+    W->>M: save_upload (file → workspace bucket, profile → uploaded_datasets)
+    W->>I: active_dataset = {id, filename, profile, stage}
+    I->>DM: dataset_context(profile, stage, lesson)
+    DM-->>I: profile text + journey step + lesson-to-column bridge + mentor rules
+    I->>O: system prompt = lesson context + dataset context
+    L->>I: Next step
+    I->>M: set_upload_stage (0-7)
+```
+
+* **Profiler** (`services/dataset_profiler.py`): reads up to 25 MB, auto-detects CSV delimiters and encodings, infers each column's kind (numeric, numbers stored as text, categorical, boolean, datetime, identifier, text), and finds likely targets from name hints and position. It detects the target of all 13 Dataset Lab domains correctly (tested).
+* **Dataset Journey** (`services/dataset_mentor.py`): eight steps, each with a goal and a Socratic opening question. The step is saved per upload, so the learner resumes where they stopped.
+* **Lesson-to-dataset bridge:** maps the current lesson onto real columns, e.g. One-Hot Encoding becomes "`water_source` (4 values)". The mentor's opening line is "Let's explore your dataset together."
+* **Offline mode:** without an OpenAI key, each step returns dataset-specific guidance and runnable code using the learner's file name and columns.
+* The Dataset Lab's "Learn using this dataset" button opens a generated dataset in the Workspace, so practice data and real data follow the same journey.
+
+### 4.7 Theme, layout and Focus Mode
+
+* `components/theme_manager.py` holds both palettes as `Theme` tokens. The native Streamlit theme (`.streamlit/config.toml`) is Dark Blue. The Light theme is a CSS-variable layer injected on every run, so switching is instant and lasts for the session.
+* Tables are rendered as themed HTML (`ui.table`) and Plotly figures pass through `style_figure`, which sets the template, fonts, grid and maps fixed trace colours onto the theme palette.
+* **Focus Mode** hides the sidebar and header and widens the content to 1440 px; an "Exit focus mode" control stays at the top of the page.
+* Navigation groups: **Learn** (Home, Learning Paths, AI Instructor), **Practice** (Dataset Workspace, Dataset Lab, Notebook Review), **Progress** (My Progress), **Settings** (Theme, Reset Session).
+* **Home** (`services/home_feed.py`): current learning path, current lesson with Continue Learning, one recommended next step chosen by rules (first lesson, low review score, unfinished dataset journey, first notebook review, first real dataset, next lesson), a recent-activity feed merged from lessons, generated datasets, uploads and reviews, and a progress overview.
+
 ---
 
 ## 5. Page flow diagram
@@ -316,19 +374,22 @@ flowchart TD
     RID --> HOME
     Q -- yes --> HOME
 
-    HOME["1 · Home<br/>goal, level, completion, Continue Learning"]
+    HOME["1 · Home<br/>current path and lesson, next step,<br/>recent activity, progress overview"]
     HOME --> LESSON
     HOME --> LP["2 · Learning Paths<br/>cards → modules"] --> LESSON
     LESSON["Lesson<br/>I DO → WE DO → YOU DO → Reflect"]
     LESSON -->|Learn with AI| AIP["3 · AI Instructor<br/>lesson-aware Socratic chat"]
     LESSON -->|Practice| DLP["4 · Dataset Lab<br/>General + M&E domains"]
+    LESSON -->|Use my own data| WS["7 · Dataset Workspace<br/>upload, profile, Learn using this dataset"]
+    DLP -->|Learn using this dataset| WS
+    WS -->|active dataset| AIP
     DLP --> NRP["5 · Notebook Review<br/>static analysis → AI feedback"]
     NRP -->|recommended next lesson| LESSON
     HOME & LESSON & NRP --> PROG["6 · My Progress<br/>charts, badges, readiness (retake),<br/>settings, delete data"]
-    PROG -.->|Switch learner| START
+    PROG -.->|Settings: Reset Session| START
 ```
 
-**Session-state contract** (`components/session.py`): `student_id` · `student_name` · `goal` · `level` · `learning_path`, plus transient `chats`, `instructor_ctx`, `lp_path`, `lp_lesson`, `lab_dataset`, `onboarding`.
+**Session-state contract** (`components/session.py`): `student_id` · `student_name` · `goal` · `level` · `learning_path`, plus transient `chats` (keyed by lesson and dataset), `instructor_ctx`, `lp_path`, `lp_lesson`, `lab_dataset`, `active_dataset`, `ws_view`, `onboarding`. `theme` and `focus_mode` survive **Reset Session**.
 
 ---
 
@@ -336,17 +397,19 @@ flowchart TD
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Schema keyed by `student_id`; ID CHECK; readiness columns; RLS; buckets | ✅ validated on Postgres 16, idempotent |
-| 2 | `supabase_client.py` (secrets → client, demo-mode fallback) | ✅ |
-| 3 | `models.py`: ID generation with collision retry, profiles, progress, reviews, datasets, Storage | ✅ |
-| 4 | `readiness_assessment.py` + onboarding wizard + Student ID screen + resume by ID | ✅ |
-| 5 | Lesson-aware `ai_instructor.py` (path/module/lesson context + alignment rules) | ✅ |
-| 6 | `static_analysis.py` (AST) → reviewer prompt JSON → UI panel → stored report | ✅ |
-| 7 | 7 new Dataset Lab domains, including a linked Baseline/Midline/Endline panel | ✅ |
-| 8 | Pages updated; My Progress gains the readiness section and retake | ✅ |
-| 9 | Tests: `test_supabase`, `test_dataset_generator`, `test_notebook_reviewer`, `test_readiness_assessment`, `test_ai_instructor`, `test_progress_tracker` | ✅ all passing |
-| 10 | Docs + browser walkthrough (onboarding → all pages → resume by ID) | ✅ |
-| 11 | Build spec alignment: sequential IDs allocated in Postgres, single curriculum file with outcomes, learning objectives per domain, Plotly chart module, every file < 500 lines, root DEPLOYMENT.md, VS Code config | ✅ |
+| 1 | Schema keyed by `student_id`; ID CHECK; readiness columns; RLS; buckets | Done, validated on Postgres 16, idempotent |
+| 2 | `supabase_client.py` (secrets → client, demo-mode fallback) | Done |
+| 3 | `models.py`: ID generation with collision retry, profiles, progress, reviews, datasets, Storage | Done |
+| 4 | `readiness_assessment.py` + onboarding wizard + Student ID screen + resume by ID | Done |
+| 5 | Lesson-aware `ai_instructor.py` (path/module/lesson context + alignment rules) | Done |
+| 6 | `static_analysis.py` (AST) → reviewer prompt JSON → UI panel → stored report | Done |
+| 7 | 7 new Dataset Lab domains, including a linked Baseline/Midline/Endline panel | Done |
+| 8 | Pages updated; My Progress gains the readiness section and retake | Done |
+| 9 | Tests: `test_supabase`, `test_dataset_generator`, `test_notebook_reviewer`, `test_readiness_assessment`, `test_ai_instructor`, `test_progress_tracker` | Done, all passing |
+| 10 | Docs + browser walkthrough (onboarding → all pages → resume by ID) | Done |
+| 11 | Build spec alignment: sequential IDs allocated in Postgres, single curriculum file with outcomes, learning objectives per domain, Plotly chart module, every file < 500 lines, root DEPLOYMENT.md, VS Code config | Done |
+| 12 | UX refinement: no emojis, Dark Blue and Light themes, Focus Mode, grouped navigation, Home redesign | Done, checked in the browser in both themes |
+| 13 | Dataset Workspace (`uploaded_datasets`, `workspace` bucket, profiler) and AI Dataset Mentor (8-step journey) | Done, `test_dataset_workspace`, `test_ui_standards` |
 
 ---
 
@@ -355,7 +418,7 @@ flowchart TD
 - **Student ID as access code:** anyone who enters a learner's ID can open their progress. Because IDs are sequential, they are easy to guess, so **share the app privately** (Streamlit **App settings → Sharing**: invite the cohort by email). Supabase Auth removes this risk (§8).
 - Names are display-only, so typing someone's name reveals nothing.
 - The Supabase **secret** key is used only on the server. RLS with no policies blocks the public key.
-- Notebooks are parsed, **never executed**. Uploads are limited to 5 MB and `.ipynb` only.
+- Notebooks are parsed, **never executed**, and limited to 5 MB. Workspace datasets are parsed with pandas only (never executed), limited to 25 MB, and only CSV, Excel and Parquet are accepted. Learners are asked not to upload personal data.
 - Learners can delete all their data (rows and files) by typing their Student ID to confirm.
 - **Lost ID:** an admin can look it up in Supabase (Table Editor → `users_profile`, filter by `student_name`).
 
@@ -365,7 +428,7 @@ flowchart TD
 
 1. `alter table users_profile add column auth_user_id uuid unique references auth.users(id);`
 2. On first sign-in, the learner enters their Student ID once to **claim** the existing profile, which sets `auth_user_id`.
-3. Add RLS policies on all four tables, joined through `student_id`, e.g. `using (student_id in (select student_id from users_profile where auth_user_id = auth.uid()))`. Use the same policy on Storage objects, keyed on the first path segment.
+3. Add RLS policies on all five tables, joined through `student_id`, e.g. `using (student_id in (select student_id from users_profile where auth_user_id = auth.uid()))`. Use the same policy on Storage objects, keyed on the first path segment.
 4. In code, only `database/supabase_client.py` (a per-user client with the user's JWT) and `components/session.py` (identity from the auth session) change. Every service and page keeps calling `models.*(student_id, …)`.
 
 ---
@@ -377,4 +440,4 @@ flowchart TD
 | DB round-trips per rerun | ~3–4 small queries per page view | `st.cache_data(ttl=…)` on reads, cleared after writes |
 | OpenAI cost | `gpt-4o-mini`; 20-message history; ~14k-char notebook; static analysis as compact JSON | Per-learner daily limits |
 | Student ID space | Sequential per year, unbounded (grows past 4 digits) | No change needed |
-| Large uploads | 5 MB limit | Supabase bucket `file_size_limit` |
+| Large uploads | 5 MB notebooks, 25 MB datasets (first 500,000 rows profiled) | Supabase bucket `file_size_limit` |

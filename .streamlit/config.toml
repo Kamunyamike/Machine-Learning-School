@@ -1,12 +1,29 @@
+# Native Streamlit theme = ML Mentor AI "Dark Blue" (the default theme).
+# The in-app theme switcher (components/theme_manager.py) layers the Light
+# theme on top with CSS, so learners can switch without a restart.
+
 [theme]
-primaryColor = "#4F46E5"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F5F6FB"
-textColor = "#1F2937"
+base = "dark"
+primaryColor = "#4f8cff"
+backgroundColor = "#0a192f"
+secondaryBackgroundColor = "#112240"
+textColor = "#e6edf3"
+linkColor = "#4f8cff"
+borderColor = "#233554"
+dataframeBorderColor = "#233554"
+baseRadius = "small"
+showWidgetBorder = true
 font = "sans serif"
 
+[theme.sidebar]
+backgroundColor = "#112240"
+secondaryBackgroundColor = "#1b2a41"
+
 [server]
-maxUploadSize = 5
+maxUploadSize = 25
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false

@@ -1,102 +1,106 @@
-"""Home: personalised welcome, level, goal, completion, recent reviews, Continue Learning."""
+"""Home: current path and lesson, continue learning, next step, recent activity, progress overview."""
 
-import pandas as pd
 import streamlit as st
 
+from components import ui
 from components.session import db_guard, require_learner
-from components.ui import fmt_date, hero, open_lesson, service_notices
 from services import curriculum_manager as cm
+from services import home_feed as hf
 from services import progress_tracker as pt
 
 learner = require_learner()
 sid = learner["student_id"]
-name = learner["student_name"]
 with db_guard():
     summary = pt.get_summary(sid)
+rec = pt.recommended_lesson(sid, learner["learning_path"], summary)
 
-hero(f"Hello, {name.split()[0]} 👋", "Learn. Build. Get Feedback. Become an ML Engineer.")
+ui.page_header(f"Welcome back, {learner['student_name'].split()[0]}",
+               f"Goal: {learner['goal']}", eyebrow=f"{learner['level']} learner")
 flash = st.session_state.pop("flash", None)
 if flash:
     st.success(flash)
-service_notices(ai=True)
+ui.service_notices(ai=True)
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Learning level", learner["level"])
-c2.metric("Overall completion", f"{summary['overall_pct']}%",
-          help=f"{summary['lessons_completed']} of {summary['lessons_total']} lessons")
-c3.metric("Lessons completed", summary["lessons_completed"])
-c4.metric("Avg. notebook score",
-          f"{summary['avg_review_score']}/100" if summary["notebooks_reviewed"] else "-")
-st.markdown(f"🎯 **Your goal:** {learner['goal']}")
-
-st.divider()
-left, right = st.columns([1.4, 1])
+# ---------------------------------------------------------------------------
+# Current learning path and current lesson
+# ---------------------------------------------------------------------------
+path_id = learner["learning_path"] if cm.get_path(learner["learning_path"] or "") else None
+left, right = st.columns([1, 1.35], gap="large")
 
 with left:
-    st.subheader("📍 Continue learning")
-    path_id = learner["learning_path"]
-    if path_id and cm.get_path(path_id):
+    ui.section("Current learning path")
+    if path_id:
         p = summary["paths"][path_id]
-        st.markdown(f"**Active path:** {p['icon']} {p['title']}")
-        st.progress(p["pct"] / 100, text=f"{p['completed']}/{p['total']} lessons · {p['pct']}%")
-
-    rec = pt.recommended_lesson(sid, path_id, summary)
-    if rec:
-        status = "in progress" if rec["id"] in summary["in_progress_ids"] else "up next"
-        with st.container(border=True):
-            st.markdown(f"<span class='mm-pill'>{status}</span>"
-                        f"<span class='mm-pill'>{rec['path_title']}</span>", unsafe_allow_html=True)
-            st.markdown(f"### {rec['title']}")
-            st.markdown(f"<span class='mm-muted'>Module {rec['module_number']}: "
-                        f"{rec['module_title']} · ~{rec.get('duration_min', 30)} min</span>",
-                        unsafe_allow_html=True)
-            st.write(rec["objective"])
-            b1, b2 = st.columns(2)
-            if b1.button("▶️ Continue Learning", type="primary", width="stretch"):
-                open_lesson(rec)
-            if b2.button("🧑‍🏫 Learn it with the AI Instructor", width="stretch"):
-                st.session_state["instructor_lesson"] = rec["id"]
-                st.switch_page("pages/3_AI_Instructor.py")
+        modules = cm.path_progress(path_id, summary["completed_ids"])
+        st.html(ui.card(
+            p["title"], label=f"{p['pct']}% complete",
+            body=(ui.progress_bar(p["pct"])
+                  + f"<p class='mm-meta'>{p['completed']} of {p['total']} lessons, "
+                    f"{modules['modules_completed']} of {modules['modules_total']} modules</p>"),
+            body_is_html=True))
     else:
-        st.success("🎉 You've completed every lesson in the school. Incredible work!")
+        st.html(ui.card("No path selected", "Choose a learning path to get a structured plan."))
+    if st.button("Browse learning paths", width="stretch"):
+        st.switch_page("pages/2_Learning_Paths.py")
 
 with right:
-    st.subheader("📝 Recent reviews")
-    reviews = summary["reviews"][:3]
-    if reviews:
-        st.dataframe(
-            pd.DataFrame([{"Notebook": r["filename"], "Score": r["score"],
-                           "Date": fmt_date(r["created_at"])} for r in reviews]),
-            hide_index=True,
-            column_config={"Score": st.column_config.ProgressColumn(
-                "Score", min_value=0, max_value=100, format="%d")})
-    else:
-        st.caption("No notebook reviews yet. Upload a notebook to get instructor feedback.")
-    if st.button("Review a notebook", width="stretch"):
-        st.switch_page("pages/5_Notebook_Review.py")
+    ui.section("Current lesson")
+    with st.container(border=True):
+        if rec:
+            status = "In progress" if rec["id"] in summary["in_progress_ids"] else "Up next"
+            st.html(f"<div class='mm-label'>{ui.esc(status)}, {ui.esc(rec['path_title'])}</div>"
+                    f"<h3 style='margin:.25rem 0 .35rem'>{ui.esc(rec['title'])}</h3>"
+                    f"<div class='mm-meta'>Module {rec['module_number']}: {ui.esc(rec['module_title'])}, "
+                    f"about {rec.get('duration_min', 30)} min</div>"
+                    f"<p style='margin:.6rem 0 0'>{ui.esc(rec['objective'])}</p>")
+            b1, b2 = st.columns(2)
+            if b1.button("Continue learning", type="primary", width="stretch"):
+                ui.open_lesson(rec)
+            if b2.button("Learn with the AI Instructor", width="stretch"):
+                st.session_state["instructor_lesson"] = rec["id"]
+                st.switch_page("pages/3_AI_Instructor.py")
+        else:
+            st.markdown("You have completed every lesson in the curriculum.")
 
-    st.subheader("🏅 Latest badges")
-    earned = [b for b in summary["badges"] if b["earned"]]
-    if earned:
-        st.markdown(" ".join(f"{b['icon']} **{b['name']}**" for b in earned[-4:]))
-    else:
-        st.caption("Complete your first lesson to earn the 🌱 First Step badge.")
+# ---------------------------------------------------------------------------
+# Recommended next step and recent activity
+# ---------------------------------------------------------------------------
+left, right = st.columns([1, 1.35], gap="large")
+with left:
+    ui.section("Recommended next step")
+    step = hf.next_step(summary, rec)
+    with st.container(border=True):
+        st.html(f"<h4 style='margin:0 0 .35rem'>{ui.esc(step['title'])}</h4>"
+                f"<p class='mm-muted' style='margin:0'>{ui.esc(step['reason'])}</p>")
+        if st.button(step["action"], key="next_step", width="stretch"):
+            if step["page"] == "lesson" and rec:
+                ui.open_lesson(rec)
+            st.switch_page(hf.PAGE_PATHS[step["page"]])
 
-st.divider()
-st.subheader("Quick start")
-q1, q2, q3 = st.columns(3)
-with q1:
-    st.markdown("**🗺️ Learning Paths**  \nStructured lessons: explanation, guided example, "
-                "practice task and reflection.")
-    if st.button("Browse paths", width="stretch"):
-        st.switch_page("pages/2_Learning_Paths.py")
-with q2:
-    st.markdown("**🧪 Dataset Lab**  \nGenerate messy, realistic datasets from African contexts "
-                "to practise cleaning and modelling.")
-    if st.button("Generate a dataset", width="stretch"):
-        st.switch_page("pages/4_Dataset_Lab.py")
-with q3:
-    st.markdown("**🧑‍🏫 AI Instructor**  \nAsk anything. Your instructor answers with questions "
-                "first, then guides you step by step.")
-    if st.button("Ask a question", width="stretch"):
-        st.switch_page("pages/3_AI_Instructor.py")
+with right:
+    ui.section("Recent activity")
+    feed = hf.recent_activity(summary)
+    if feed:
+        st.html(ui.item_list(((f"{i['kind']}: {i['text']}", ui.fmt_date(i["when"])) for i in feed)))
+    else:
+        st.caption("Nothing yet. Your lessons, datasets and reviews will appear here.")
+
+# ---------------------------------------------------------------------------
+# Progress overview
+# ---------------------------------------------------------------------------
+ui.section("Progress overview")
+earned = [b for b in summary["badges"] if b["earned"]]
+ui.render_cards([
+    ui.stat_card("Overall completion", f"{summary['overall_pct']}%",
+                 f"{summary['lessons_completed']} of {summary['lessons_total']} lessons",
+                 pct=summary["overall_pct"]),
+    ui.stat_card("Level", learner["level"], f"Goal: {learner['goal']}"),
+    ui.stat_card("Notebook score",
+                 f"{summary['avg_review_score']}" if summary["notebooks_reviewed"] else "None yet",
+                 f"Average of {summary['notebooks_reviewed']} reviews" if summary["notebooks_reviewed"]
+                 else "Submit a notebook for feedback"),
+    ui.stat_card("Badges", f"{len(earned)} of {len(summary['badges'])}",
+                 earned[-1]["name"] if earned else "Complete a lesson to earn the first"),
+])
+if st.button("View full progress", key="to_progress"):
+    st.switch_page("pages/6_My_Progress.py")

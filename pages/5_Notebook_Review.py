@@ -9,7 +9,8 @@ import streamlit as st
 
 from components import session
 from components.session import db_guard, require_learner
-from components.ui import fmt_date, hero, render_review, render_static_analysis, service_notices
+from components import ui
+from components.ui import fmt_date, render_review, render_static_analysis, service_notices
 from database import models
 from services import notebook_reviewer as nr
 from services import progress_tracker as pt
@@ -19,8 +20,9 @@ learner = require_learner()
 sid = learner["student_id"]
 name = learner["student_name"]
 
-hero("📝 Notebook Review",
-     "Upload your Jupyter notebook and get instructor-style feedback against a 6-part rubric.")
+ui.page_header("Notebook Review",
+               "Upload a Jupyter notebook for static analysis and instructor feedback against a "
+               "six-part rubric.", eyebrow="Practice")
 service_notices(ai=True)
 
 with st.expander("How is my notebook graded?"):
@@ -39,7 +41,7 @@ if uploaded is not None:
         st.stop()
 
     analysis = sa.analyze_notebook(parsed)   # deterministic, instant, no AI
-    st.subheader("🔍 Step 1 · Static analysis")
+    ui.section("Step 1. Static analysis")
     st.caption("Computed instantly from your notebook's code and markdown (nothing is executed). "
                "These facts are sent to the AI reviewer in Step 2.")
     render_static_analysis(analysis)
@@ -58,9 +60,9 @@ if uploaded is not None:
                 for out in cell.outputs:
                     st.text(f"[Cell {cell.index}] {out[:300]}")
 
-    st.subheader("🧑‍🏫 Step 2 · Instructor feedback")
+    ui.section("Step 2. Instructor feedback")
     if st.button("Get feedback", type="primary"):
-        with st.spinner("Your instructor is reading your notebook…"):
+        with st.spinner("Reviewing your notebook"):
             report = nr.review_notebook(parsed, analysis)
             report_md = nr.report_markdown(uploaded.name, report, name, sid)
             with db_guard():
@@ -69,26 +71,23 @@ if uploaded is not None:
                 new_level = pt.refresh_level(sid)
         if new_level:
             session.set_level(new_level)
-            st.balloons()
-            st.toast(f"Level up! You are now {new_level}.")
+            st.toast(f"Level updated: you are now {new_level}.")
         st.session_state["last_review"] = (row["id"], uploaded.name, report, report_md)
 
 last = st.session_state.get("last_review")
 if last:
     review_id, fname, report, report_md = last
-    st.divider()
-    st.subheader(f"Feedback: {fname}")
+    ui.section(f"Feedback: {fname}")
     render_review(report, key=f"current_{review_id}")
-    st.download_button("⬇️ Download report (.md)", report_md.encode("utf-8"),
+    st.download_button("Download report (.md)", report_md.encode("utf-8"),
                        file_name=f"{fname.rsplit('.', 1)[0]}_review.md", mime="text/markdown")
 
 with db_guard():
     past = models.get_reviews(sid)
 if past:
-    st.divider()
-    st.subheader("Past reviews")
+    ui.section("Past reviews")
     for r in past:
-        with st.expander(f"{fmt_date(r['created_at'], True)} · {r['filename']} · {r['score']}/100"):
+        with st.expander(f"{r['filename']}  ({r['score']}/100, {fmt_date(r['created_at'], True)})"):
             render_review(r["feedback"], key=f"past_{r['id']}")
             cols = st.columns(2)
             for col, (bucket, key, label, fname, mime) in zip(cols, [
@@ -104,5 +103,5 @@ if past:
                     with db_guard():
                         st.session_state[state_key] = models.download_file(bucket, r[key])
                 if st.session_state.get(state_key):
-                    col.download_button(f"⬇️ Download {label}", st.session_state[state_key],
+                    col.download_button(f"Download {label}", st.session_state[state_key],
                                         file_name=fname, mime=mime, key=f"dl_{state_key}")

@@ -1,19 +1,32 @@
 """AI Instructor: Socratic chat tutor that always knows the learner's current
 learning path, module and lesson, and keeps its answers aligned to that lesson.
 
-The lesson focus defaults to the learner's current lesson (in progress, or next
-up in their active path). Conversation memory lives in
-st.session_state["chats"], one thread per lesson, for the whole session.
+When a dataset is active (Dataset Workspace, "Learn using this dataset"), the
+instructor becomes the AI Dataset Mentor: it receives the dataset profile,
+column names and sample rows, follows the 8-step Dataset Journey and teaches
+the current lesson with the learner's own columns.
+
+Conversation memory lives in st.session_state["chats"], one thread per
+(lesson, dataset) pair, for the whole session.
 """
 
 import streamlit as st
 
+from components import ui
 from components.session import db_guard, require_learner
-from components.ui import hero, open_lesson, service_notices
+from database import models
 from services import ai_instructor
 from services import curriculum_manager as cm
+from services import dataset_mentor as dm
 from services import progress_tracker as pt
 from services.prompts import QUICK_PROMPTS
+
+DATASET_PROMPTS = {
+    "Guide me through this step": "Guide me through this step of the journey using my dataset.",
+    "Apply this lesson to my data": "Show me how this lesson applies to my dataset's columns.",
+    "Give me code to run": "Give me a short piece of code to run on my dataset for this step.",
+    "Next step": "I've finished this step. What should I look at next?",
+}
 
 learner = require_learner()
 sid = learner["student_id"]
@@ -21,6 +34,7 @@ with db_guard():
     summary = pt.get_summary(sid)
 completed = summary["completed_ids"]
 st.session_state.setdefault("chats", {})
+active = st.session_state.get("active_dataset")
 
 # --- Which lesson are we on? -------------------------------------------------
 lessons = cm.all_lessons()
@@ -35,62 +49,92 @@ if st.session_state.get("instructor_ctx") not in lesson_ids:
 
 def _label(lesson_id: str) -> str:
     l = cm.get_lesson(lesson_id)
-    mark = "✅ " if lesson_id in completed else ("🟡 " if lesson_id in summary["in_progress_ids"] else "")
-    return f"{mark}{l['path_title']} › M{l['module_number']} {l['module_title']} › {l['title']}"
+    status = ("completed" if lesson_id in completed
+              else "in progress" if lesson_id in summary["in_progress_ids"] else "")
+    suffix = f"  ({status})" if status else ""
+    return f"{l['path_title']} / M{l['module_number']} {l['module_title']} / {l['title']}{suffix}"
 
 
-with st.sidebar:
-    st.markdown("### 📍 Lesson focus")
-    lesson_id = st.selectbox("Current lesson", lesson_ids, format_func=_label,
-                             key="instructor_ctx", label_visibility="collapsed")
-    if st.button("🗑️ Clear this conversation", width="stretch"):
-        st.session_state["chats"].pop(lesson_id, None)
-        st.rerun()
-    st.caption("Each lesson has its own conversation for this session.")
+ui.page_header("AI Instructor",
+               "Dataset Mentor: teaching this lesson with your own data." if active else
+               "Questions first, then explanations. Think out loud and make guesses.",
+               eyebrow="Learn")
+ui.service_notices(ai=True)
 
+top_l, top_r1, top_r2 = st.columns([4, 1, 1], vertical_alignment="bottom")
+lesson_id = top_l.selectbox("Lesson focus", lesson_ids, format_func=_label, key="instructor_ctx")
 lesson = cm.get_lesson(lesson_id)
 ctx = ai_instructor.lesson_context(lesson, completed)
+if top_r1.button("Open lesson", width="stretch"):
+    ui.open_lesson(lesson)
+chat_key = f"{lesson_id}|{active['id'] if active else ''}"
+if top_r2.button("Clear chat", width="stretch"):
+    st.session_state["chats"].pop(chat_key, None)
+    st.rerun()
 
-hero("🧑‍🏫 AI Instructor",
-     "I'll ask before I tell. Think out loud, make guesses, and we'll build understanding together.")
-service_notices(ai=True)
+st.html(f"<div class='mm-meta'>{ui.esc(ctx['path_title'])} ({ui.esc(ctx['path_progress'])}), "
+        f"module {ctx['module_number']} of {ctx['module_count']}, lesson {ctx['lesson_number']} of "
+        f"{ctx['lesson_count']}, {ui.esc(ctx['lesson_status'])}. {ui.esc(lesson['objective'])}</div>")
 
-with st.container(border=True):
-    a, b = st.columns([4, 1])
-    a.markdown(
-        f"<span class='mm-pill'>{ctx['path_title']} · {ctx['path_progress']}</span>"
-        f"<span class='mm-pill'>Module {ctx['module_number']}/{ctx['module_count']}: "
-        f"{ctx['module_title']}</span>"
-        f"<span class='mm-pill'>Lesson {ctx['lesson_number']}/{ctx['lesson_count']} · "
-        f"{ctx['lesson_status']}</span>", unsafe_allow_html=True)
-    a.markdown(f"**{lesson['title']}**: {lesson['objective']}")
-    if b.button("Open lesson", width="stretch"):
-        open_lesson(lesson)
+# --- Active dataset: journey stepper -----------------------------------------
+dataset_ctx = None
+if active:
+    profile = active["profile"]
+    with st.container(border=True):
+        a, b = st.columns([5, 1], vertical_alignment="center")
+        a.html(f"<div class='mm-label'>Active dataset</div>"
+               f"<div><strong>{ui.esc(active['filename'])}</strong> "
+               f"<span class='mm-meta'>{profile['rows']:,} rows, {profile['columns']} columns</span></div>")
+        if b.button("Stop using dataset", type="tertiary"):
+            st.session_state.pop("active_dataset", None)
+            st.rerun()
+        labels = [f"{i + 1}. {s.short}" for i, s in enumerate(dm.JOURNEY)]
+        choice = st.segmented_control("Dataset Journey", labels, default=labels[active["stage"]],
+                                      key=f"journey_{active['id']}", width="stretch")
+        stage = labels.index(choice) if choice else active["stage"]
+        if stage != active["stage"]:
+            active["stage"] = stage
+            with db_guard():
+                models.set_upload_stage(sid, active["id"], stage)
+        step = dm.step(stage)
+        st.caption(f"Step {stage + 1} of {dm.STEP_COUNT}: {step.title}. {step.goal}")
+    dataset_ctx = {"profile": profile, "stage": active["stage"]}
 
-history: list[dict[str, str]] = st.session_state["chats"].setdefault(lesson_id, [])
+# --- Conversation -------------------------------------------------------------
+AVATARS = {"assistant": ":material/school:", "user": ":material/person:"}
+history: list[dict[str, str]] = st.session_state["chats"].setdefault(chat_key, [])
 if not history:
     history.append({"role": "assistant",
-                    "content": ai_instructor.welcome_message(lesson, learner, completed)})
+                    "content": ai_instructor.welcome_message(lesson, learner, completed, dataset_ctx)})
 
 for msg in history:
-    with st.chat_message(msg["role"], avatar="🧑‍🏫" if msg["role"] == "assistant" else "🧑‍🎓"):
+    with st.chat_message(msg["role"], avatar=AVATARS[msg["role"]]):
         st.markdown(msg["content"])
 
 pending = None
-if len(history) <= 2:
-    cols = st.columns(len(QUICK_PROMPTS))
-    for col, (label, text) in zip(cols, QUICK_PROMPTS.items()):
-        if col.button(label, width="stretch"):
+quick = DATASET_PROMPTS if active else QUICK_PROMPTS
+if len(history) <= 2 or active:
+    cols = st.columns(len(quick))
+    for col, (label, text) in zip(cols, quick.items()):
+        if col.button(label, width="stretch", key=f"quick_{label}"):
             pending = text
 
-prompt = st.chat_input(f"Ask about {lesson['title']}, answer Mentor's question, or paste your code…") or pending
+placeholder = (f"Ask about {active['filename']} or answer the question above" if active
+               else f"Ask about {lesson['title']}, answer the question above, or paste your code")
+prompt = st.chat_input(placeholder) or pending
 
 if prompt:
+    if pending == DATASET_PROMPTS["Next step"] and active and active["stage"] < dm.STEP_COUNT - 1:
+        active["stage"] += 1
+        with db_guard():
+            models.set_upload_stage(sid, active["id"], active["stage"])
+        st.session_state.pop(f"journey_{active['id']}", None)
+        dataset_ctx = {"profile": active["profile"], "stage": active["stage"]}
     history.append({"role": "user", "content": prompt})
-    with st.chat_message("user", avatar="🧑‍🎓"):
+    with st.chat_message("user", avatar=AVATARS["user"]):
         st.markdown(prompt)
-    with st.chat_message("assistant", avatar="🧑‍🏫"):
-        reply = st.write_stream(ai_instructor.stream_reply(history, lesson, learner, completed))
+    with st.chat_message("assistant", avatar=AVATARS["assistant"]):
+        reply = st.write_stream(ai_instructor.stream_reply(history, lesson, learner, completed, dataset_ctx))
     history.append({"role": "assistant",
                     "content": reply if isinstance(reply, str) else "".join(map(str, reply))})
     st.rerun()
