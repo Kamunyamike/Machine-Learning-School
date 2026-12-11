@@ -6,7 +6,7 @@ check returns a ``Check``; nothing here prints or returns secret values.
 Checks, in order:
  1. Supabase credentials   SUPABASE_URL / SUPABASE_KEY present, well-formed, right key type
  2. Supabase client        the SDK client can be created
- 3. Connection test        rpc('health_check') runs SELECT 1 (schema.sql defines it)
+ 3. Connection test        rpc('health_check') runs SELECT 1 (created by migration 002)
  4. Write permission       an insert the CHECK constraint must reject: proves the key can
                            write past RLS, and writes nothing
  5. Tables                 each table in models.TABLES exists
@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 from database import models
 from database import supabase_client as sc
-from database.errors import KEY_FIX, SCHEMA_FIX, describe
+from database.errors import KEY_FIX, SCHEMA_FIX, describe, setup_fix
 
 PASS, FAIL, WARN, SKIP = "pass", "fail", "warn", "skip"
 CREDENTIALS_MISSING = "Supabase credentials missing."
@@ -121,8 +121,8 @@ def check_connection(client: Any) -> Check:
         info = _describe(exc)
         if info.category == "missing_function":
             return Check("Supabase", "Connection test (SELECT 1)", WARN,
-                         "Connected: Supabase answered, but health_check() is missing, so the database "
-                         "is running an older schema.sql.", SCHEMA_FIX)
+                         "Connected: Supabase answered, but health_check() is missing, so a migration has "
+                         "not been applied.", setup_fix("function", "health_check"))
         return _fail("Supabase", "Connection test (SELECT 1)", exc)
     value = res.data[0] if isinstance(res.data, list) and res.data else res.data
     if isinstance(value, dict):
@@ -153,7 +153,8 @@ def check_write_permission(client: Any) -> Check:
     client.table("users_profile").delete().eq("student_id", probe["student_id"]).execute()
     return Check("Supabase", "Write permission (RLS)", WARN,
                  "The key can write, but users_profile accepted an invalid student_id: the CHECK "
-                 "constraint is missing (older schema). The test row was deleted.", SCHEMA_FIX, ms)
+                 "constraint is missing (older schema). The test row was deleted.",
+                 setup_fix("table", "users_profile"), ms)
 
 
 def check_tables(client: Any) -> list[Check]:
@@ -171,7 +172,8 @@ def check_tables(client: Any) -> list[Check]:
                           "the app works." if table in models.FEATURE_TABLES else
                           " The app cannot run without it.")
                 out.append(Check("Tables", table, FAIL,
-                                 f"Missing: table public.{table} does not exist.{effect}", SCHEMA_FIX))
+                                 f"Missing: table public.{table} does not exist.{effect}",
+                                 setup_fix("table", table)))
             else:
                 out.append(_fail("Tables", table, exc))
     return out
@@ -217,7 +219,8 @@ def check_buckets(client: Any) -> list[Check]:
     for bucket in models.BUCKETS:
         if names is not None and bucket not in names:
             out.append(Check("Storage", bucket, FAIL, f"Missing: bucket '{bucket}' does not exist.",
-                             SCHEMA_FIX + " Or create it under Storage, New bucket, with Public off."))
+                             setup_fix("bucket", bucket) + " Or create it under Storage, New bucket, with "
+                             "Public off."))
             continue
         sc.reset_last_http_status()
         try:

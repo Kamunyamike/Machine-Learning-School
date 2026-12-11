@@ -22,7 +22,8 @@ import streamlit as st
 from components.ui import esc, page_header, section
 from database import models
 from database import supabase_client as sc
-from database.errors import SCHEMA_FIX, describe
+from database import migrator
+from database.errors import describe
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -59,21 +60,45 @@ def check() -> dict[str, Any]:
             "feature_missing": feature_missing, "error": state["error"]}
 
 
+FEATURE_EFFECTS = {
+    "uploaded_datasets": "Datasets can be profiled here but not saved or used with the AI Instructor.",
+    "decision_journal": "Decisions cannot be recorded until it exists.",
+    "portfolio_projects": "Portfolio text and rubric ratings cannot be saved until it exists.",
+    "stage_predictions": "Predictions cannot be saved until it exists; the rest of the Dataset Workspace works.",
+    "project_events": "Project milestones are not being recorded, so the completion funnel stays empty.",
+}
+
+
+def _pending() -> tuple[list[str], str]:
+    """Labels and SQL of the migrations the connected database still needs ([] and '' if unknown)."""
+    try:
+        applied = migrator.applied_versions(sc.get_client())
+    except Exception:
+        return [], ""
+    todo = migrator.pending(applied)
+    return [m.label for m in todo], migrator.pending_sql(applied) if todo else ""
+
+
 def setup_required_page(missing: list[str], diagnostics_page: Any) -> None:
     """Shown instead of the app when a required table is missing."""
     page_header("Database setup required",
                 "The connected Supabase database is missing tables that ML Mentor AI needs.",
                 eyebrow="Schema check")
-    st.error("**Missing required tables:** " + ", ".join(f"`public.{t}`" for t in missing))
-    section("How to fix it")
+    st.error("**Missing required tables:** " + ", ".join(
+        f"`public.{t}`{models.migration_label(t)}" for t in missing))
+    section("How to fix it: apply pending migration(s)")
+    labels, sql = _pending()
     st.markdown(
         "1. In Supabase, open **SQL Editor** and click **New query**.\n"
-        "2. Paste the whole of `database/schema.sql` from this repository and click **Run**. "
-        "It is safe to re-run and keeps existing data.\n"
-        "3. Return here and click **Check again**.")
-    st.caption(SCHEMA_FIX)
-    st.code("select t as missing_table\nfrom unnest(array[" + ", ".join(f"'{t}'" for t in models.TABLES)
-            + "]) as t\nwhere to_regclass('public.' || t) is null;", language="sql")
+        "2. Paste the SQL below (the pending migrations"
+        + (f": {', '.join(labels)}" if labels else "") + ") and click **Run**. Migrations only add what is "
+        "missing and keep all existing data.\n"
+        "3. Return here and click **Check again**. System Diagnostics shows the same SQL under **Migrations**.")
+    if sql:
+        st.code(sql, language="sql")
+    else:
+        st.caption("The pending migrations could not be read from the database here; open System Diagnostics, "
+                   "Migrations, to see them.")
     c1, c2 = st.columns([1, 3])
     if c1.button("Check again", type="primary"):
         clear_cache()
@@ -82,7 +107,7 @@ def setup_required_page(missing: list[str], diagnostics_page: Any) -> None:
 
 
 def feature_notice(table: str) -> None:
-    """Notice on a page whose feature table is missing."""
-    st.warning(f"**{esc(models.FEATURE_TABLES[table])} is not set up yet.** The table `{table}` is "
-               "missing from the database, so datasets can be profiled here but not saved or used "
-               "with the AI Instructor. Re-run `database/schema.sql` in Supabase, then reload this page.")
+    """Notice on a page whose feature table is missing: which migration creates it, and the workflow."""
+    st.warning(f"**{esc(models.FEATURE_TABLES[table])} is not set up yet.** The table `{table}` is missing from "
+               f"the database{esc(models.migration_label(table))}. {FEATURE_EFFECTS.get(table, '')} "
+               "Apply pending migration(s) in System Diagnostics. Then reload this page.")

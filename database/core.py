@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
 
-from database.errors import SCHEMA_FIX, ErrorInfo, describe
+from database.errors import ErrorInfo, describe, setup_fix
 from database.supabase_client import last_http_status, reset_last_http_status
 
 BUCKET_NOTEBOOKS = "notebooks"
@@ -98,10 +98,20 @@ def _feature_missing_error(operation: str, table: str) -> DatabaseError:
     info = ErrorInfo(exc_type="SchemaOutOfDate", message=f"Table public.{table} does not exist.",
                      code="PGRST205", status="404", reason="Not Found", category="missing_table",
                      cause=f"The {feature} needs table '{table}', which is not in the database yet.",
-                     fix=SCHEMA_FIX, missing=table)
-    return DatabaseError(f"The {feature} is not set up yet: table '{table}' is missing. "
-                         "Apply the pending migrations shown in Settings, System Diagnostics.",
-                         operation=operation, info=info)
+                     fix=setup_fix("table", table), missing=table)
+    return DatabaseError(f"The {feature} is not set up yet: table '{table}' is missing{migration_label(table)}. "
+                         "Apply pending migration(s) in System Diagnostics.", operation=operation, info=info)
+
+
+def migration_label(table: str) -> str:
+    """' (created by migration 005 project_coach)', or '' when unknown."""
+    try:
+        from database import migrator
+
+        m = migrator.created_by("table", table)
+    except Exception:
+        return ""
+    return f" (created by migration {m.label})" if m else ""
 
 
 def _now() -> str:

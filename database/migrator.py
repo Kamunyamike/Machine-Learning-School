@@ -146,6 +146,42 @@ def schema_is_current() -> bool:
     return SCHEMA_FILE.exists() and SCHEMA_FILE.read_text(encoding="utf-8") == build_schema()
 
 
+OBJECT_PATTERNS = {
+    "table": re.compile(r"create\s+table\s+if\s+not\s+exists\s+(?:public\.)?(\w+)", re.IGNORECASE),
+    "function": re.compile(r"create\s+or\s+replace\s+function\s+(?:public\.)?(\w+)", re.IGNORECASE),
+}
+ALTER_ADD = re.compile(r"alter\s+table\s+(?:public\.)?(\w+)\s+add\s+column\s+if\s+not\s+exists\s+(\w+)",
+                       re.IGNORECASE)
+BUCKET_INSERT = re.compile(r"insert\s+into\s+storage\.buckets[^;]*?values(.*?);", re.IGNORECASE | re.DOTALL)
+
+
+def created_objects(migration: Migration) -> dict[str, set[str]]:
+    """Tables, functions, columns ('table.column') and buckets a migration creates."""
+    code = _code_only(migration.sql)
+    out = {kind: {m.lower() for m in pattern.findall(code)} for kind, pattern in OBJECT_PATTERNS.items()}
+    out["column"] = {f"{t.lower()}.{c.lower()}" for t, c in ALTER_ADD.findall(code)}
+    out["bucket"] = {b.lower() for values in BUCKET_INSERT.findall(code)
+                     for b in re.findall(r"\(\s*'([\w-]+)'", values)}
+    return out
+
+
+def created_by(kind: str, name: str, migrations: list[Migration] | None = None) -> Migration | None:
+    """The migration that creates a table, function, column ('table.column') or bucket, if any."""
+    for m in migrations if migrations is not None else discover():
+        if name.lower() in created_objects(m).get(kind, set()):
+            return m
+    return None
+
+
+def setup_fix(kind: str | None = None, name: str | None = None) -> str:
+    """The instruction for a missing database object: always the migration workflow, never schema recreation."""
+    m = created_by(kind, name) if kind and name else None
+    where = (f" The {kind} '{name}' is created by migration {m.label}." if m else "")
+    return ("Apply pending migration(s) in System Diagnostics." + where + " Open Settings, System Diagnostics, "
+            "Migrations, copy the SQL shown there into the Supabase SQL Editor and run it. Migrations only add "
+            "what is missing and keep all existing data.")
+
+
 def pending(applied: Iterable[int] | None, migrations: list[Migration] | None = None) -> list[Migration]:
     """Migrations not in ``applied``. ``None`` (no tracking table yet) means none are recorded."""
     migrations = migrations if migrations is not None else discover()

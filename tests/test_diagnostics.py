@@ -126,7 +126,13 @@ def test_schema_not_run_names_every_missing_table(project) -> None:
     missing = [c.name for c in report.group("Tables") if c.status == dx.FAIL]
     assert missing == list(models.TABLES)
     assert "Missing: table public.uploaded_datasets does not exist." in report.as_text()
-    assert "schema.sql" in report.failures()[-1].fix
+    fixes = {c.name: c.fix for c in report.group("Tables")}
+    assert all(f.startswith("Apply pending migration(s) in System Diagnostics.") for f in fixes.values())
+    assert "migration 005 project_coach" in fixes["stage_predictions"]
+    assert "migration 001 initial_schema" in fixes["users_profile"]
+    assert "migration 002 dataset_workspace" in report.group("Supabase")[-2].fix or any(
+        "migration 002 dataset_workspace" in c.fix for c in report.group("Supabase"))
+    assert "schema.sql" not in report.as_text()
 
 
 def test_database_without_migration_tracking(project) -> None:
@@ -268,7 +274,8 @@ def test_storage_bucket_not_found_is_described() -> None:
     from storage3.exceptions import StorageApiError
 
     info = describe(StorageApiError("Bucket not found", "Bucket not found", 404))
-    assert info.category == "missing_bucket" and "schema.sql" in info.fix
+    assert info.category == "missing_bucket" and "Apply pending migration(s)" in info.fix
+    assert "schema.sql" not in info.fix
 
 
 def test_summary_format() -> None:

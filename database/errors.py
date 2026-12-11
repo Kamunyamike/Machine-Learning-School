@@ -6,7 +6,7 @@ likely cause with the fix. It never includes secret values.
 
 Recognised failures (see DEPLOYMENT.md, "Troubleshooting the database"):
 
-* missing table / function        -> schema.sql not run, or an older version
+* missing table / function        -> a pending migration (the fix names it)
 * 401 / invalid API key / JWT      -> wrong SUPABASE_KEY, or a key from another project
 * 42501 / permission denied / RLS  -> publishable or anon key used instead of the secret key
 * bucket not found                 -> storage bucket missing
@@ -22,9 +22,23 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
-SCHEMA_FIX = ("New project: run database/schema.sql once in Supabase (SQL Editor, New query, paste, Run). "
-              "Existing project: apply the pending migrations listed under Settings, System Diagnostics, "
-              "Migrations. Both only add what is missing and never delete data.")
+SCHEMA_FIX = ("Apply pending migration(s) in System Diagnostics. Open Settings, System Diagnostics, Migrations, "
+              "copy the SQL shown there into the Supabase SQL Editor and run it. Migrations only add what is "
+              "missing and keep all existing data.")
+
+
+def setup_fix(kind: str | None = None, name: str | None = None) -> str:
+    """The migration instruction for a missing table, function, column or bucket (naming its migration)."""
+    if not kind or not name:
+        return SCHEMA_FIX
+    try:
+        from database import migrator
+
+        return migrator.setup_fix(kind, name)
+    except Exception:  # migration files unreadable: still give the workflow
+        return SCHEMA_FIX
+
+
 KEY_FIX = ("Set SUPABASE_KEY to the project's secret key (Settings, API Keys, 'sb_secret_...') or the "
            "legacy service_role key, from the same project as SUPABASE_URL.")
 URL_FIX = ("Set SUPABASE_URL to exactly https://<project-ref>.supabase.co (no path, no trailing "
@@ -124,12 +138,13 @@ def describe(exc: BaseException, http_status: tuple[str, str] | None = None) -> 
     if code in ("PGRST205", "42P01") or "could not find the table" in text or "does not exist" in text and "relation" in text:
         table = _match(r"table '(?:public\.)?([\w]+)'", message) or _match(r'relation "(?:public\.)?(\w+)"', message)
         return ErrorInfo(**base, category="missing_table", missing=table,
-                         cause=f"Table '{table or '?'}' does not exist in the database.", fix=SCHEMA_FIX)
+                         cause=f"Table '{table or '?'}' does not exist in the database.",
+                         fix=setup_fix("table", table))
     if code in ("PGRST202", "42883") or "could not find the function" in text:
         fn = _match(r"function (?:public\.)?(\w+)", message)
         return ErrorInfo(**base, category="missing_function", missing=fn,
-                         cause=f"Database function '{fn or '?'}' is missing: schema.sql has not been run "
-                               "or is an older version.", fix=SCHEMA_FIX)
+                         cause=f"Database function '{fn or '?'}' is missing: a migration has not been applied.",
+                         fix=setup_fix("function", fn))
     if "bucket not found" in text or (exc_type == "StorageApiError" and status == "404" and "bucket" in text):
         return ErrorInfo(**base, category="missing_bucket",
                          cause="A storage bucket is missing.", fix=SCHEMA_FIX + " Or create it under Storage, "

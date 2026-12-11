@@ -163,8 +163,9 @@ select version, name, applied_at from public.schema_migrations order by version;
 An error saying the table does not exist means the database was set up before migrations were introduced.
 
 **Fix:**
-- **New project:** open `database/schema.sql`, copy all of it, paste it into a new query and click **Run**. Expect "Success. No rows returned".
-- **Existing project:** in System Diagnostics, open the pending migrations and copy the SQL shown, then run it in the SQL Editor. Each migration runs in a transaction, only adds what is missing, and records itself in `schema_migrations`. Re-running one is harmless.
+- **Apply pending migration(s) in System Diagnostics:** open the pending migrations under **Migrations** and copy the SQL shown, then run it in the SQL Editor. The **Database setup required** page shows the same SQL. Every missing-table message names the migration that creates the table (for example "created by migration 005 project_coach").
+- **First install of a brand-new project:** the pending list is every migration; `database/schema.sql` contains the same SQL in one file.
+- Every migration runs in a transaction, only adds what is missing, and records itself in `schema_migrations`. Re-running one is harmless.
 - Migrations never delete learner data. Details: [MIGRATIONS.md](MIGRATIONS.md).
 
 ## 4. Missing tables

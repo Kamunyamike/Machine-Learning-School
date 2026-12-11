@@ -1,5 +1,23 @@
 # Release notes
 
+## Setup messages follow the migration workflow
+
+Found on the deployed app: the "Project Coach is not set up yet" notice still said "Re-run database/schema.sql".
+Every message about a missing table, function or bucket now:
+
+1. names the migration that creates the missing object (looked up from `database/migrations/`, so it stays
+   correct as migrations are added), for example "table `stage_predictions` ... (created by migration 005
+   project_coach)";
+2. says "Apply pending migration(s) in System Diagnostics."
+
+This covers the feature notices on every page, the "Database setup required" page (which now lists the pending
+migrations and shows their SQL), the database error classifier, and the diagnostics checks (tables, buckets,
+health_check, write permission). The feature notices also describe the right effect for each feature; before, they
+all used the Dataset Workspace's wording. A test fails the build if any message tells administrators to run
+`schema.sql` again.
+
+---
+
 ## Pre-pilot validation (feature freeze)
 
 No features were added. Four real public datasets (seaborn-data: titanic, penguins, tips, diamonds) were run through

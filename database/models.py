@@ -24,7 +24,8 @@ from typing import Any
 from database.core import (BUCKET_DATASETS, BUCKET_NOTEBOOKS, BUCKET_REPORTS, BUCKET_WORKSPACE,
                            BUCKETS, FEATURE_TABLES, INFRA_TABLES, JOURNAL_TABLE, PORTFOLIO_FIELDS,
                            PORTFOLIO_TABLE, PREDICTIONS_TABLE, EVENTS_TABLE, REQUIRED_TABLES, STUDENT_ID_RE, TABLES, UPLOAD_CONTENT_TYPES,
-                           UPLOADS_TABLE, DatabaseError, _db_call, _now, is_valid_student_id, safe_filename,
+                           UPLOADS_TABLE, DatabaseError, _db_call, _now, is_valid_student_id, migration_label,
+                           safe_filename,
                            set_unavailable_tables, storage_key, table_available)
 from database.supabase_client import get_client
 from database.analytics_store import get_backfill_sources, get_events, record_events
@@ -39,7 +40,7 @@ __all__ = [
     "BUCKET_DATASETS", "BUCKET_NOTEBOOKS", "BUCKET_REPORTS", "BUCKET_WORKSPACE", "BUCKETS", "FEATURE_TABLES",
     "INFRA_TABLES", "JOURNAL_TABLE", "PORTFOLIO_FIELDS", "PORTFOLIO_TABLE", "REQUIRED_TABLES", "TABLES",
     "UPLOAD_CONTENT_TYPES", "UPLOADS_TABLE", "STUDENT_ID_RE", "DatabaseError", "is_valid_student_id",
-    "safe_filename", "set_unavailable_tables", "storage_key", "table_available",
+    "migration_label", "safe_filename", "set_unavailable_tables", "storage_key", "table_available",
     "add_decision", "get_decisions", "get_portfolio", "get_uploads", "save_portfolio", "save_upload",
     "set_decision_outcome", "set_upload_stage", "update_decision_reason",
     "PREDICTIONS_TABLE", "RUBRIC_LEVELS", "add_prediction", "get_predictions", "save_self_assessment",
