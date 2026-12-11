@@ -194,7 +194,10 @@ def render_review(report: dict[str, Any], key: str) -> None:
     from services import curriculum_manager as cm
 
     if report.get("note"):
-        st.warning(report["note"])
+        if report.get("ai_error"):
+            st.caption(report["note"])  # the full AI notice is shown by the page
+        else:
+            st.warning(report["note"])
     left, right = st.columns([1, 1.4])
     with left:
         source = "AI instructor review" if report.get("mode") == "ai" else "Static analysis (offline)"

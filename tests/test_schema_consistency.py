@@ -28,7 +28,7 @@ def test_repository_schema_and_code_are_consistent() -> None:
 
 def test_schema_parser_reads_exact_columns() -> None:
     schema = scc.parse_schema(SQL)
-    assert set(schema.tables) == set(models.TABLES)
+    assert set(schema.tables) == set(models.TABLES) | set(models.INFRA_TABLES)
     assert schema.tables["progress"] == {"id", "student_id", "path", "lesson", "status", "score",
                                          "reflection", "updated_at"}
     assert schema.tables["generated_datasets"] == {"id", "student_id", "domain", "difficulty", "rows",
@@ -38,9 +38,11 @@ def test_schema_parser_reads_exact_columns() -> None:
 
 
 def test_code_scanner_finds_tables_and_columns() -> None:
-    usage = scc.scan_code(scc.ROOT / "database" / "models.py")
-    assert set(usage.tables) == {"users_profile", "progress", "notebook_reviews", "generated_datasets",
-                                 "uploaded_datasets"}
+    core = scc.scan_code(scc.ROOT / "database" / "models.py")
+    workspace = scc.scan_code(scc.ROOT / "database" / "workspace_store.py")
+    assert set(core.tables) == {"users_profile", "progress", "notebook_reviews", "generated_datasets"}
+    assert set(workspace.tables) == {"uploaded_datasets", "decision_journal", "portfolio_projects"}
+    usage = scc.CodeUsage(columns={**core.columns, **workspace.columns})
     assert ("progress", "reflection") in usage.columns          # row["reflection"] = ...
     assert ("uploaded_datasets", "journey_stage") in usage.columns   # via the UPLOADS_TABLE constant
 
@@ -139,3 +141,27 @@ def test_guard_reports_connection_errors_without_blocking(monkeypatch, guard) ->
         transport=httpx.MockTransport(lambda r: httpx.Response(401, json={"message": "Invalid API key"}))))
     result = guard.check()
     assert result["required_missing"] == [] and "Invalid API key" in result["error"]
+
+
+def test_guard_disables_only_the_journal_when_its_table_is_missing(monkeypatch, guard) -> None:
+    _project(monkeypatch, {"decision_journal"})
+    result = guard.check()
+    assert result["required_missing"] == [] and result["feature_missing"] == ["decision_journal"]
+    assert models.table_available("uploaded_datasets") and not models.table_available("decision_journal")
+
+
+def test_detects_timestamp_columns_the_demo_store_does_not_fill(monkeypatch) -> None:
+    from database import memory_client
+
+    monkeypatch.setattr(memory_client, "UPDATED_AT_TABLES", ("users_profile", "progress"))
+    problems = scc.check()
+    assert any("'uploaded_datasets' has updated_at in schema.sql but memory_client.py does not fill it" in p
+               for p in problems)
+
+
+def test_demo_store_fills_timestamps_like_postgres(memory_db) -> None:
+    sid = models.create_profile("Amina Otieno", "Become an ML Engineer")["student_id"]
+    upload = models.save_upload(sid, "a.csv", "csv", {"rows": 1, "columns": 1})
+    decision = models.add_decision(sid, upload["id"], "model", "", "Random Forest", "a strong first model")
+    for row in (upload, decision):
+        assert row["created_at"] and row["updated_at"]

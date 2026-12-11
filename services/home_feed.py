@@ -41,6 +41,11 @@ def recent_activity(summary: dict[str, Any], limit: int = 6) -> list[dict[str, s
         stage = dm.step(u.get("journey_stage", 0))
         items.append({"when": u.get("updated_at") or u.get("created_at") or "", "kind": "Workspace",
                       "text": f"{u['filename']}: step {u.get('journey_stage', 0) + 1}, {stage.title}"})
+    uploads = {u["id"]: u["filename"] for u in summary.get("uploads", [])}
+    for d in summary.get("decisions", []):
+        subject = f" on {d['subject']}" if d.get("subject") else ""
+        items.append({"when": d.get("created_at") or "", "kind": "Decision",
+                      "text": f"{d['choice']}{subject} ({uploads.get(d['upload_id'], 'dataset')})"})
     for r in summary.get("reviews", []):
         items.append({"when": r.get("created_at") or "", "kind": "Review",
                       "text": f"Reviewed {r['filename']}: {r['score']}/100"})

@@ -6,5 +6,7 @@ pandas>=2.1
 numpy>=1.26
 plotly>=5.20
 nbformat>=5.9
+matplotlib>=3.8      # figures in the executed portfolio notebook
+scikit-learn>=1.4    # runs the modeling and evaluation sections of the portfolio notebook
 openpyxl>=3.1      # Excel uploads in the Dataset Workspace
 pyarrow>=15        # Parquet uploads in the Dataset Workspace

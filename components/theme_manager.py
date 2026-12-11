@@ -314,7 +314,9 @@ def style_figure(fig: Any, theme: Theme | None = None) -> Any:
                      tickfont={"color": t.muted}, title_font={"color": t.muted})
     fig.update_yaxes(gridcolor=t.border, linecolor=t.border, zerolinecolor=t.border,
                      tickfont={"color": t.muted}, title_font={"color": t.muted})
-    _recolor_traces(fig, chart_colors(t))
+    meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+    if not meta.get("keep_colors"):  # semantic colours (e.g. pass/warn/fail) are kept as given
+        _recolor_traces(fig, chart_colors(t))
     if getattr(fig.layout, "polar", None) is not None:
         fig.update_polars(bgcolor="rgba(0,0,0,0)",
                           radialaxis={"gridcolor": t.border, "linecolor": t.border, "tickfont": {"color": t.muted}},

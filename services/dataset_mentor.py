@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from services import dataset_profiler as dp
+from services import decision_journal as dj
 
 
 @dataclass(frozen=True)
@@ -126,8 +127,10 @@ def lesson_bridge(profile: dict[str, Any], lesson: dict[str, Any] | None) -> str
 # Prompt context & messages
 # ---------------------------------------------------------------------------
 
-def dataset_context(profile: dict[str, Any], stage: int, lesson: dict[str, Any] | None) -> str:
-    """The block added to the instructor's system prompt while a dataset is active."""
+def dataset_context(profile: dict[str, Any], stage: int, lesson: dict[str, Any] | None,
+                    decisions: list[dict[str, Any]] | None = None) -> str:
+    """The block added to the instructor's system prompt while a dataset is active
+    (profile, journey step, lesson bridge, mentor rules and the learner's Decision Journal)."""
     s = step(stage)
     return (
         "\nLEARNER'S DATASET (this is now the teaching context)\n"
@@ -145,12 +148,16 @@ def dataset_context(profile: dict[str, Any], stage: int, lesson: dict[str, Any] 
         "4. Code must be runnable on the learner's file after the load line above.\n"
         "5. Some details are only in the profile, not the full data; say 'in your data' only for facts "
         "shown in the profile, otherwise ask the learner to run the code and report back.\n"
+        "6. When the learner makes a major choice, ask for their reason and suggest recording it in the "
+        "Decision Journal.\n"
+        + dj.journal_context(decisions or [], profile=profile)
     )
 
 
 def welcome_message(profile: dict[str, Any], stage: int, lesson: dict[str, Any] | None,
-                    learner: dict[str, Any] | None = None) -> str:
-    """First message when a dataset becomes the teaching context."""
+                    learner: dict[str, Any] | None = None,
+                    decisions: list[dict[str, Any]] | None = None) -> str:
+    """First message when a dataset becomes the teaching context (recalls the latest decision)."""
     name = ((learner or {}).get("student_name") or "there").split()[0]
     s = step(stage)
     cols = [c["name"] for c in profile["column_profiles"]]
@@ -161,8 +168,18 @@ def welcome_message(profile: dict[str, Any], stage: int, lesson: dict[str, Any] 
         f"**{profile['name']}** has {profile['rows']:,} rows and {profile['columns']} columns: {shown}.{lesson_line}\n\n"
         f"We'll work through eight steps, from understanding the columns to evaluating a model. "
         f"We're on step {stage + 1}: **{s.title}**.\n\n"
-        f"Before I explain anything: {s.question}"
+        + _journal_recall(decisions or [])
+        + f"Before I explain anything: {s.question}"
     )
+
+
+def _journal_recall(decisions: list[dict[str, Any]]) -> str:
+    """A line recalling the learner's most recent decision, so the journey continues where it left off."""
+    if not decisions:
+        return ""
+    current = list(dj.latest(decisions).values())
+    return (f"Your Decision Journal has {len(current)} decision{'s' if len(current) != 1 else ''}. "
+            f"{dj.recap_sentence(current[-1])}\n\n")
 
 
 def _missing_table(profile: dict[str, Any]) -> str:
@@ -173,15 +190,19 @@ def _missing_table(profile: dict[str, Any]) -> str:
 
 
 def offline_reply(question: str, profile: dict[str, Any], stage: int,
-                  lesson: dict[str, Any] | None) -> str:
-    """Deterministic, dataset-specific guidance for each journey step (no API key needed)."""
+                  lesson: dict[str, Any] | None, note: str | None = None) -> str:
+    """Deterministic, dataset-specific guidance for each journey step (no API key needed).
+
+    ``note`` replaces the default first line (used by the fallback mentor).
+    """
     s = step(stage)
     load = dp.load_code(profile["name"])
     nums = dp.columns_of_kind(profile, "numeric")
     cats = dp.columns_of_kind(profile, "categorical", "boolean")
     target = profile["target_candidates"][0] if profile["target_candidates"] else None
-    header = (f"_Offline mode: guidance generated from your dataset profile._\n\n"
-              f"### Step {stage + 1} of {STEP_COUNT}: {s.title}\n{s.goal}\n\n")
+    default_note = "_Offline mode: guidance generated from your dataset profile._\n\n"
+    header = ((note if note is not None else default_note)
+              + f"### Step {stage + 1} of {STEP_COUNT}: {s.title}\n{s.goal}\n\n")
     if s.key == "columns":
         body = "\n".join(f"- `{c['name']}`: {c['kind']}, {c['unique']} unique values"
                          for c in profile["column_profiles"][:12])

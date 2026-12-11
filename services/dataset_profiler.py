@@ -7,6 +7,7 @@ Profiling is deterministic and runs entirely in pandas.
 
 from __future__ import annotations
 
+import csv
 import io
 import re
 import warnings
@@ -25,6 +26,7 @@ SAMPLE_ROWS = 5
 STRONG_TARGET_HINTS = ("target", "label", "outcome", "class", "churn", "default", "readmit", "survived",
                        "fraud", "insecure", "delivery", "diarrh", "category", "diagnosis", "y")
 WEAK_TARGET_HINTS = ("price", "income", "score", "yield", "status", "result", "sales", "revenue")
+COORDINATES = {"x", "y", "z"}
 ID_HINTS = ("id", "uuid", "code", "key", "number", "no")
 DATE_PATTERN = re.compile(r"^\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4})")
 BOOL_VALUES = {"0", "1", "yes", "no", "true", "false", "y", "n", "t", "f"}
@@ -196,9 +198,12 @@ def _target_candidates(columns: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Up to three likely target columns, best first (name hints, position, binary-ness)."""
     usable = [c for c in columns if c["kind"] in ("numeric", "categorical", "boolean", "numeric_text")
               and c["unique"] > 1]
+    names = {c["name"].lower() for c in columns}
     scored = []
     for position, c in enumerate(usable):
         score = _hint_strength(c["name"])
+        if c["name"].lower() in COORDINATES and len(names & COORDINATES) >= 2:  # x, y, z: measurements, not outcomes
+            continue
         reason = "name suggests an outcome" if score else ""
         if position == len(usable) - 1:
             score += 1.5
@@ -233,9 +238,21 @@ def _warnings(profile: dict[str, Any]) -> list[str]:
     return notes[:15]
 
 
+def _profiled_columns(df: pd.DataFrame) -> list[Any]:
+    """At most MAX_PROFILE_COLUMNS columns: the first ones, plus the last column and any column whose name
+    suggests an outcome, because wide files usually put the target last."""
+    cols = list(df.columns)
+    if len(cols) <= MAX_PROFILE_COLUMNS:
+        return cols
+    keep = [c for c in cols[MAX_PROFILE_COLUMNS:] if _hint_strength(str(c)) >= 2][:5]
+    if cols[-1] not in keep:
+        keep.append(cols[-1])
+    return cols[:MAX_PROFILE_COLUMNS - len(keep)] + keep
+
+
 def profile_dataset(df: pd.DataFrame, name: str) -> dict[str, Any]:
     """Full, JSON-serialisable profile of a dataset."""
-    columns = [profile_column(str(c), df[c]) for c in df.columns[:MAX_PROFILE_COLUMNS]]
+    columns = [profile_column(str(c), df[c]) for c in _profiled_columns(df)]
     by_kind: dict[str, list[str]] = {}
     for c in columns:
         by_kind.setdefault(c["kind"], []).append(c["name"])
@@ -295,8 +312,26 @@ def to_prompt_context(profile: dict[str, Any], max_chars: int = 7000) -> str:
     return text if len(text) <= max_chars else text[:max_chars] + "\n[... profile truncated ...]"
 
 
-def load_code(filename: str) -> str:
+def read_options(filename: str, data: bytes | None) -> str:
+    """Extra pd.read_csv arguments that reproduce how the app read this file (separator, encoding)."""
+    if file_format(filename) != "csv" or not data:
+        return ""
+    opts = []
+    try:
+        dialect = csv.Sniffer().sniff(data[:4096].decode("utf-8", errors="ignore"), delimiters=",;\t|")
+        if dialect.delimiter != ",":
+            opts.append(f"sep={dialect.delimiter!r}")
+    except csv.Error:
+        pass
+    try:
+        data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        opts.append("encoding='latin-1'")
+    return "".join(f", {o}" for o in opts)
+
+
+def load_code(filename: str, data: bytes | None = None) -> str:
     """The pandas line a learner uses to load this file in their notebook."""
     fmt = file_format(filename)
     fn = {"csv": "read_csv", "excel": "read_excel", "parquet": "read_parquet"}[fmt]
-    return f"df = pd.{fn}('{filename}')"
+    return f"df = pd.{fn}('{filename}'{read_options(filename, data)})"

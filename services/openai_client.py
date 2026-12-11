@@ -49,7 +49,7 @@ def ai_available() -> bool:
 def _client_for(api_key: str):
     from openai import OpenAI
 
-    return OpenAI(api_key=api_key, timeout=60, max_retries=2)
+    return OpenAI(api_key=api_key, timeout=60, max_retries=1)
 
 
 def get_client():

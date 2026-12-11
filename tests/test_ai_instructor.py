@@ -87,6 +87,10 @@ def test_openai_failure_is_friendly(monkeypatch):
 
     fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     monkeypatch.setattr(ai_instructor, "get_client", lambda: fake)
-    out = "".join(ai_instructor.stream_reply([{"role": "user", "content": "hi"}],
-                                             cm.get_lesson("ml-01-01"), LEARNER))
-    assert "couldn't reach the AI service" in out and "TimeoutError" in out
+    status: dict = {}
+    lesson = cm.get_lesson("ml-01-01")
+    out = "".join(ai_instructor.stream_reply([{"role": "user", "content": "hi"}], lesson, LEARNER,
+                                             status=status))
+    assert "temporarily unavailable (Request timed out: OpenAI" in out   # notice, not an error
+    assert lesson["title"] in out and "WE DO" in out                      # the lesson is still taught
+    assert status["error"].category == "timeout" and status["error"].retryable

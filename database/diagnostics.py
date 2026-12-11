@@ -11,7 +11,8 @@ Checks, in order:
                            write past RLS, and writes nothing
  5. Tables                 each table in models.TABLES exists
  6. Storage buckets        each bucket in models.BUCKETS exists and can be listed
- 7. OpenAI                 the key works and the configured model is available
+ 7. AI health check       provider and key, model, API reachable, model reachable, and a
+                           1-token completion (the only check that detects quota/rate limits)
 """
 
 from __future__ import annotations
@@ -176,6 +177,30 @@ def check_tables(client: Any) -> list[Check]:
     return out
 
 
+def check_migrations(client: Any) -> Check:
+    """Compare public.schema_migrations with database/migrations/ (pending ones fail, with their labels)."""
+    from database import migrator
+
+    latest = migrator.latest_version()
+    sc.reset_last_http_status()
+    try:
+        applied = migrator.applied_versions(client)
+    except Exception as exc:
+        return _fail("Migrations", "Applied migrations", exc)
+    todo = migrator.pending(applied)
+    if applied is None:
+        return Check("Migrations", "Applied migrations", FAIL,
+                     "The schema_migrations table does not exist: this database predates migrations. "
+                     f"Pending: {', '.join(m.label for m in todo)}.",
+                     "Run the pending migrations shown below (they are idempotent and keep existing data).")
+    if todo:
+        return Check("Migrations", "Applied migrations", FAIL,
+                     f"{len(applied)} of {latest} applied. Pending: {', '.join(m.label for m in todo)}.",
+                     "Run the pending migrations shown below in the Supabase SQL Editor, in order.")
+    return Check("Migrations", "Applied migrations", PASS, f"All {latest} migrations applied "
+                 f"(latest: {migrator.discover()[-1].label}).")
+
+
 def _bucket_names(client: Any) -> set[str] | None:
     try:
         buckets = client.storage.list_buckets()
@@ -209,30 +234,87 @@ def check_buckets(client: Any) -> list[Check]:
 
 
 # ---------------------------------------------------------------------------
-# OpenAI
+# AI health check (OpenAI)
 # ---------------------------------------------------------------------------
 
-def check_openai() -> Check:
-    """The OpenAI key works and the configured model is available."""
+AI_GROUP = "OpenAI"
+AI_CHECKS = ("Provider and key", "Model", "API reachable", "Model reachable", "Completion test")
+
+
+def _key_kind(key: str) -> str:
+    for prefix, kind in (("sk-proj-", "project key"), ("sk-svcacct-", "service account key"),
+                         ("sk-admin-", "admin key"), ("sk-", "user key")):
+        if key.startswith(prefix):
+            return kind
+    return "unrecognised format"
+
+
+def _ai_fail(name: str, exc: BaseException, model: str) -> Check:
+    from services.ai_errors import describe_ai_error, log_ai_failure
+
+    info = describe_ai_error(exc, model)
+    log_ai_failure(info, f"diagnostics.{name}", 4)
+    tag = ", ".join(x for x in (f"HTTP {info.status}" if info.status else "", info.code) if x)
+    detail = (f"{info.title}: {info.exc_type}{f' ({tag})' if tag else ''}. {info.message} "
+              f"Possible causes: {'; '.join(info.causes)}.")
+    return Check(AI_GROUP, name, FAIL, detail, f"{info.recommendation} {info.retry_text()}")
+
+
+def check_ai() -> list[Check]:
+    """Provider, model, API reachable, model reachable, and a 1-token completion.
+
+    models.retrieve succeeds even when the quota is exhausted, so only the
+    completion test detects billing and rate-limit problems (it costs a
+    handful of tokens).
+    """
     from services import openai_client
 
+    model = openai_client.get_model()
     key = openai_client.get_api_key()
     if not key:
-        return Check("OpenAI", "API", FAIL, "OPENAI_API_KEY is missing from st.secrets; the AI features "
-                     "run in offline mode.", "Add OPENAI_API_KEY to the app secrets.")
-    model = openai_client.get_model()
+        return ([Check(AI_GROUP, "Provider and key", FAIL, "Provider OpenAI. OPENAI_API_KEY is missing from "
+                       "st.secrets; the AI instructor uses local fallback guidance.",
+                       "Add OPENAI_API_KEY to the app secrets.")]
+                + [Check(AI_GROUP, "Model", PASS, f"{model} (configured).")]
+                + [Check(AI_GROUP, n, SKIP, "Skipped: no API key.") for n in AI_CHECKS[2:]])
+    out = [Check(AI_GROUP, "Provider and key", PASS, f"Provider OpenAI; key present ({_key_kind(key)})."),
+           Check(AI_GROUP, "Model", PASS, f"{model} "
+                 f"({'OPENAI_MODEL' if openai_client.get_model() != openai_client.DEFAULT_MODEL else 'default'}).")]
+    client = openai_client.get_client().with_options(timeout=20, max_retries=0)
     try:
-        client = openai_client.get_client().with_options(timeout=15, max_retries=0)
-        _, ms = _timed(lambda: client.models.retrieve(model))
+        _, ms = _timed(lambda: client.models.list())
+        out.append(Check(AI_GROUP, "API reachable", PASS, "Authenticated request to the OpenAI API succeeded.",
+                         ms=ms))
     except Exception as exc:
-        status = getattr(exc, "status_code", "")
-        hint = {401: "The key is invalid or revoked: create a new one at platform.openai.com.",
-                403: "The key's project cannot use this model, or the region is not supported.",
-                404: f"Model '{model}' is not available to this key: set OPENAI_MODEL.",
-                429: "Quota exceeded: add billing or raise the limit."}.get(status, "Check the key and network.")
-        return Check("OpenAI", "API", FAIL, f"{type(exc).__name__}"
-                     f"{f' [HTTP {status}]' if status else ''}: {str(exc)[:300]}", hint)
-    return Check("OpenAI", "API", PASS, f"Connected; model {model} is available.", ms=ms)
+        out.append(_ai_fail("API reachable", exc, model))
+        return out + [Check(AI_GROUP, n, SKIP, "Skipped: API not reachable.") for n in AI_CHECKS[3:]]
+    try:
+        _, ms = _timed(lambda: client.models.retrieve(model))
+        out.append(Check(AI_GROUP, "Model reachable", PASS, f"{model} is available to this key.", ms=ms))
+    except Exception as exc:
+        out.append(_ai_fail("Model reachable", exc, model))
+        return out + [Check(AI_GROUP, "Completion test", SKIP, "Skipped: model not available.")]
+    try:
+        raw, ms = _timed(lambda: client.chat.completions.with_raw_response.create(
+            model=model, messages=[{"role": "user", "content": "Reply with OK."}], max_tokens=1))
+        resp = raw.parse()
+        usage = getattr(resp, "usage", None)
+        remaining = raw.headers.get("x-ratelimit-remaining-requests")
+        limit = raw.headers.get("x-ratelimit-limit-requests")
+        rate = f" Requests left this minute: {remaining} of {limit}." if remaining and limit else ""
+        out.append(Check(AI_GROUP, "Completion test", PASS,
+                         f"Chat completion succeeded ({getattr(usage, 'total_tokens', '?')} tokens).{rate}",
+                         ms=ms))
+    except Exception as exc:
+        out.append(_ai_fail("Completion test", exc, model))
+    return out
+
+
+def check_openai() -> Check:
+    """Overall OpenAI status: the first failing AI check, or a pass."""
+    checks = check_ai()
+    failed = next((c for c in checks if c.status == FAIL), None)
+    return failed or Check(AI_GROUP, "API", PASS, "Connected; " + checks[-1].detail)
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +329,7 @@ def run_all(include_openai: bool = True) -> Report:
     if cred.status == FAIL:
         for name in ("Supabase client", "Connection test (SELECT 1)", "Write permission (RLS)"):
             report.checks.append(Check("Supabase", name, SKIP, "Skipped: fix the credentials first."))
+        report.checks.append(Check("Migrations", "Applied migrations", SKIP, "Skipped: fix the credentials first."))
         report.checks += [Check("Tables", t, SKIP, "Skipped.") for t in models.TABLES]
         report.checks += [Check("Storage", b, SKIP, "Skipped.") for b in models.BUCKETS]
     else:
@@ -261,15 +344,17 @@ def run_all(include_openai: bool = True) -> Report:
             report.checks.append(conn)
             reachable = conn.status != FAIL or describe_category(conn) not in ("connection", "timeout", "config", "auth")
             if reachable:
+                report.checks.append(check_migrations(client))
                 report.checks.append(check_write_permission(client))
                 report.checks += check_tables(client)
                 report.checks += check_buckets(client)
             else:
+                report.checks.append(Check("Migrations", "Applied migrations", SKIP, "Skipped: not connected."))
                 report.checks.append(Check("Supabase", "Write permission (RLS)", SKIP, "Skipped: not connected."))
                 report.checks += [Check("Tables", t, SKIP, "Skipped: not connected.") for t in models.TABLES]
                 report.checks += [Check("Storage", b, SKIP, "Skipped: not connected.") for b in models.BUCKETS]
     if include_openai:
-        report.checks.append(check_openai())
+        report.checks += check_ai()
     return report
 
 

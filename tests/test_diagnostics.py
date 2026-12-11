@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import base64
 import json
-from types import SimpleNamespace
 from typing import Callable
 
 import httpx
 import pytest
 
 from database import diagnostics as dx
+from database import migrator
 from database import models
 from database import supabase_client as sc
 from database.errors import describe
@@ -38,6 +38,8 @@ def healthy(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=[_bucket(b) for b in models.BUCKETS])
     if path.startswith("/storage/v1/object/list/"):
         return httpx.Response(200, json=[])
+    if path.endswith("/schema_migrations"):
+        return httpx.Response(200, json=[{"version": m.version} for m in migrator.discover()])
     if request.method == "POST" and path.endswith("/users_profile"):
         return httpx.Response(400, json={"code": "23514", "details": None, "hint": None, "message":
                               'new row for relation "users_profile" violates check constraint '
@@ -125,6 +127,26 @@ def test_schema_not_run_names_every_missing_table(project) -> None:
     assert missing == list(models.TABLES)
     assert "Missing: table public.uploaded_datasets does not exist." in report.as_text()
     assert "schema.sql" in report.failures()[-1].fix
+
+
+def test_database_without_migration_tracking(project) -> None:
+    project(without(tables={"schema_migrations"}))
+    check = next(c for c in dx.run_all(include_openai=False).checks if c.group == "Migrations")
+    assert check.status == dx.FAIL and "predates migrations" in check.detail
+    assert "001 initial_schema" in check.detail
+
+
+def test_pending_migrations_are_listed(project) -> None:
+    def partly(request):
+        if request.url.path.endswith("/schema_migrations"):
+            return httpx.Response(200, json=[{"version": 1}, {"version": 2}])
+        return healthy(request)
+
+    project(partly)
+    check = next(c for c in dx.run_all(include_openai=False).checks if c.group == "Migrations")
+    total = len(migrator.discover())
+    assert check.status == dx.FAIL and f"2 of {total} applied" in check.detail
+    assert "003 decision_journal, 004 portfolio_projects, 005 project_coach, 006 project_events" in check.detail
 
 
 def test_old_schema_reports_only_the_new_table(project) -> None:
@@ -262,27 +284,13 @@ def test_summary_format() -> None:
 # OpenAI and debug mode
 # ---------------------------------------------------------------------------
 
-def test_openai_check(monkeypatch) -> None:
+def test_openai_check_without_key(monkeypatch) -> None:
     from services import openai_client
 
     monkeypatch.setattr(openai_client, "get_api_key", lambda: None)
-    assert dx.check_openai().status == dx.FAIL
-    fake = SimpleNamespace(with_options=lambda **_: SimpleNamespace(
-        models=SimpleNamespace(retrieve=lambda m: {"id": m})))
-    monkeypatch.setattr(openai_client, "get_api_key", lambda: "sk-test")
-    monkeypatch.setattr(openai_client, "get_client", lambda: fake)
-    assert dx.check_openai().status == dx.PASS
-
-    class Unauthorized(Exception):
-        status_code = 401
-
-    def boom(_):
-        raise Unauthorized("Incorrect API key provided")
-
-    fake_bad = SimpleNamespace(with_options=lambda **_: SimpleNamespace(models=SimpleNamespace(retrieve=boom)))
-    monkeypatch.setattr(openai_client, "get_client", lambda: fake_bad)
-    check = dx.check_openai()
-    assert check.status == dx.FAIL and "HTTP 401" in check.detail and "invalid" in check.fix
+    checks = {c.name: c for c in dx.check_ai()}
+    assert checks["Provider and key"].status == dx.FAIL
+    assert checks["Completion test"].status == dx.SKIP
 
 
 @pytest.mark.parametrize("value, expected", [("true", True), ("1", True), ("TRUE", True),
@@ -298,3 +306,40 @@ def test_report_text_contains_no_secrets(project) -> None:
     project(healthy, key="sb_secret_TOPSECRETVALUE")
     text = dx.run_all(include_openai=False).as_text()
     assert "TOPSECRETVALUE" not in text and "abcdefghijklmnop.supabase.co" in text
+
+
+def test_unparsed_error_body_from_older_postgrest_is_recovered() -> None:
+    """postgrest <2.34 reports some errors as 'JSON could not be generated' with the body in details."""
+    from postgrest.exceptions import APIError
+
+    from database.errors import describe
+
+    exc = APIError({"message": "JSON could not be generated", "code": 401,
+                    "hint": "Refer to full message for details",
+                    "details": "b'{\"message\":\"Invalid API key\",\"hint\":\"Double check\"}'"})
+    info = describe(exc)
+    assert info.message == "Invalid API key" and info.status == "401" and info.category != "unknown"
+
+
+def test_release_verification_on_a_healthy_project(project) -> None:
+    pytest.importorskip("sklearn")
+    from services import release_check
+
+    project(healthy)
+    checks = release_check.run()
+    assert [c.status for c in checks] == [dx.PASS] * 5, [(c.name, c.detail) for c in checks]
+
+
+def test_release_verification_flags_migration_005_not_applied(project) -> None:
+    from services import release_check
+
+    def at_v4(request):
+        if request.url.path.endswith("/schema_migrations"):
+            return httpx.Response(200, json=[{"version": v} for v in (1, 2, 3, 4)])
+        return without(tables={"stage_predictions"})(request)
+
+    project(at_v4)
+    checks = {c.name: c for c in release_check.run()}
+    assert checks["1. Migrations applied"].status == dx.FAIL and "005 project_coach" in checks["1. Migrations applied"].detail
+    assert checks["3. Portfolio Builder data"].status == dx.FAIL
+    assert "stage_predictions" in checks["3. Portfolio Builder data"].detail

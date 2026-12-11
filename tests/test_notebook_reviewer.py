@@ -210,7 +210,8 @@ def test_ai_failure_falls_back_to_offline(monkeypatch):
     monkeypatch.setattr(nr, "get_client", lambda: FakeClient(exc=TimeoutError("slow")))
     report = nr.review_notebook(nr.parse_notebook(GOOD_NB))
     assert report["mode"] == "offline"
-    assert "TimeoutError" in report["note"]
+    assert "temporarily unavailable (Request timed out: OpenAI" in report["note"]
+    assert report["ai_error"]["exc_type"] == "TimeoutError" and report["ai_error"]["retryable"]
 
 
 def test_report_markdown():

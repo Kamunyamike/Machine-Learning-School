@@ -12,8 +12,20 @@ ML Mentor AI is an AI-powered machine-learning school for beginners, data-scienc
 3. **Learn with the AI Instructor.** It knows your current path, module, lesson and level, teaches Socratically (I DO → WE DO → YOU DO), and stays on the lesson.
 4. **Generate synthetic datasets:** 13 domains (Healthcare, Agriculture, Finance, Education, Retail, Monitoring & Evaluation, linked Baseline/Midline/Endline surveys, Food Security, Livelihoods, WASH, Maternal Health) × 3 difficulties × 100–5000 rows. Each includes missing values, outliers, duplicates, categorical features, a target, a project description and learning objectives. CSVs are saved to Supabase Storage.
 5. **Upload notebooks** for review. A deterministic static analysis (cells, train/test split, model training, metrics, visualisations, leakage) runs first; then OpenAI grades six criteria (Knowledge, Coding, Data Cleaning, Modeling, Documentation, Visualization) and returns a score, strengths, weaknesses and a recommended lesson. The notebook, report and metadata are saved to Supabase.
-6. **Learn with their own data:** upload a CSV, Excel or Parquet file to the **Dataset Workspace** to see its shape, columns, missing values, summary statistics and distributions. **Learn using this dataset** turns the AI Instructor into a **Dataset Mentor**: it receives the dataset profile, column names and sample rows, and guides the learner through eight steps (columns, data types, missing values, distributions, outliers, feature engineering, model selection, evaluation) using their real columns, e.g. "Let's apply One-Hot Encoding to your `water_source` column."
-7. **Track progress:** completion %, current level, lessons, datasets, notebook submissions, skill badges and milestones, with Plotly charts.
+6. **Complete a real project with a coach (the flagship).** Upload Dataset, Understand, Decide, Explain, Get feedback, Model, Evaluate, Notebook, Portfolio:
+   - **Project roadmap** the moment a dataset is uploaded: project title, target, difficulty with reasons, estimated time, a seven-stage workflow with progress, recommended models and learning outcomes.
+   - **Project Coach (predict, then compare):** at every stage the learner commits to a choice, an expectation (a number or a category) and a reason before seeing any recommendation, then sees it next to the mentor's choice and the actual result on their data. The comparison can be recorded straight into the Decision Journal.
+   - **Project rubric** before export: six weighted categories scored from evidence, the learner's self-assessment next to it, and the three changes that would raise the score most.
+   - **Reasoning Growth Dashboard** (My Progress): is reasoning improving, which category is weakest, which decisions are revised most, journal quality and prediction accuracy. All computed locally.
+7. **Learn with their own data:** upload a CSV, Excel or Parquet file to the **Dataset Workspace** to see its shape, columns, missing values, summary statistics and distributions. **Learn using this dataset** turns the AI Instructor into a **Dataset Mentor**: it receives the dataset profile, column names and sample rows, and guides the learner through eight steps (columns, data types, missing values, distributions, outliers, feature engineering, model selection, evaluation) using their real columns, e.g. "Let's apply One-Hot Encoding to your `water_source` column."
+   - **Decision Journal:** every major choice (target, missing values, duplicates, encoding, scaling, model) is recorded with what the learner chose, why, and what happened after.
+     - "What happened" is measured on their data, and each choice gets an assessment from the mentor.
+     - The mentor refers back to earlier decisions ("Earlier you decided to use One-Hot Encoding on `water_source`. That choice was appropriate because the variable is nominal").
+     - **Reflection scoring:** each reason is scored 0-100 on evidence, reasoning, alternatives considered and expected consequence, with one concrete tip that uses the learner's own columns. Learners can improve a reason and see the score change; earlier wording is kept.
+     - **Decision Timeline:** a chart of every decision over time, with revisions linked, and plain-language stories of how choices changed ("Ordinal encoding, then One-hot encoding; the assessment went from May cause problems to Appropriate").
+   - **Portfolio Builder:** combines the dataset summary, decision log, cleaning log, EDA, modeling, evaluation and reflections into a professional project. A readiness checklist says what is still missing. The learner writes the problem statement, findings and reflection; the rest is generated. **Build** runs the notebook on their data and exports a GitHub-ready repository: README with figures, an executed publication-quality notebook, a project report, decision and cleaning logs, a data dictionary, `requirements.txt` and `.gitignore`, with the data file optional. Nine automatic publish checks confirm it can go on GitHub without manual editing.
+8. **Project Completion Analytics** (Settings, Project Analytics): the funnel from dataset uploaded to portfolio exported, the primary product KPI. Shows where learners stop, completion rate, time to export, and filters by period and dataset source. Aggregate counts only.
+9. **Track progress:** completion %, current level, lessons, datasets, notebook submissions, reasoning quality over time, skill badges and milestones, with Plotly charts.
 
 The interface is deliberately calm and professional: no emojis, a **Dark Blue** default theme and a **Light** theme (Settings, Theme), and a **Focus Mode** that hides the sidebar and widens the content. Navigation is grouped into Learn, Practice, Progress and Settings.
 
@@ -50,8 +62,9 @@ All credentials come from `st.secrets` (`.streamlit/secrets.toml` locally, **App
 | `SUPABASE_KEY` | For persistence | The **secret** (`sb_secret_…`) or legacy `service_role` key, used server-side only |
 | `OPENAI_MODEL` | No | Defaults to `gpt-4o-mini` |
 | `DEBUG_MODE` | No | `true` shows full stack traces in the app (developers only) |
+| `ANALYTICS_PASSWORD` | No | Protects Settings, Project Analytics. Recommended for the pilot |
 
-**Something not working?** Open **Settings, System Diagnostics** in the app (green/red checks for secrets, `SELECT 1`, RLS, tables, buckets and OpenAI), then follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+**Something not working?** Open **Settings, System Diagnostics** in the app (green/red checks for secrets, `SELECT 1`, RLS, tables, buckets, and an AI health check with a 1-token completion test), then follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). If OpenAI is unavailable, learners keep working: the instructor and reviewer fall back to local guidance and offer a **Retry**.
 
 ## Folder structure
 
@@ -75,10 +88,16 @@ ml_mentor_ai/
 ├── curriculum/
 │   └── machine_learning.json      # All 5 paths: modules, lessons, exercises, outcomes, resources
 ├── database/
-│   ├── schema.sql                 # Tables, sequential student_id allocator, RLS, storage buckets
+│   ├── migrations/                # migration_001 ... migration_006: every schema change, in order
+│   ├── migrator.py                # Lint, list, pending, and build schema.sql from the migrations
+│   ├── schema.sql                 # GENERATED from migrations/: one paste sets up a new project
 │   ├── supabase_client.py         # Reads st.secrets, creates the client, demo-mode fallback
 │   ├── memory_client.py           # In-memory Supabase stand-in (demo mode and tests)
-│   ├── models.py                  # All CRUD: profiles, progress, reviews, datasets, uploads, Storage files
+│   ├── core.py                    # Constants, DatabaseError, feature-table availability, storage keys
+│   ├── models.py                  # CRUD: profiles, progress, reviews, datasets, Storage files (re-exports the rest)
+│   ├── workspace_store.py         # CRUD: uploads, Decision Journal, portfolio projects
+│   ├── coach_store.py             # CRUD: stage predictions, rubric self-assessment
+│   ├── analytics_store.py         # Project milestone events (recorded once, never raises) and funnel reads
 │   ├── errors.py                  # Classifies Supabase/network errors: type, code, HTTP status, cause, fix
 │   ├── schema_consistency.py      # Static check: schema.sql vs code (tables, columns, functions, buckets)
 │   └── diagnostics.py             # System checks: credentials, SELECT 1, RLS, tables, buckets, OpenAI
@@ -88,6 +107,11 @@ ml_mentor_ai/
 │   ├── theme_manager.py           # Dark Blue / Light design tokens, stylesheet, Focus Mode, chart styling
 │   ├── settings.py                # Settings pages: Theme, Reset Session
 │   ├── diagnostics_page.py        # Settings, System Diagnostics (green/red health check)
+│   ├── decision_journal_ui.py     # Decision Journal section of the Dataset Workspace
+│   ├── project_coach_ui.py        # Project roadmap and Project Coach in the Dataset Workspace
+│   ├── rubric_ui.py               # Portfolio Builder: rubric tab with self-assessment
+│   ├── reasoning_dashboard.py     # My Progress: Reasoning Growth Dashboard
+│   ├── tracking.py                # Records project milestones without interrupting the learner
 │   ├── errors.py                  # Error display, DEBUG_MODE, stack traces
 │   ├── schema_guard.py            # Startup schema validation against the live database
 │   └── ui.py                      # Page headers, cards, tables, charts, notices, review report
@@ -100,6 +124,25 @@ ml_mentor_ai/
 │   ├── dataset_profiler.py        # Read CSV/Excel/Parquet; column kinds, missing, stats, outliers, targets
 │   ├── dataset_mentor.py          # 8-step Dataset Journey, lesson-to-column bridge, offline guidance
 │   ├── home_feed.py               # Home: recent-activity feed and recommended next step
+│   ├── dataset_guidance.py        # Local engine: column explanations, prioritised cleaning plan
+│   ├── fallback_mentor.py         # Guidance from dataset/lesson when the AI provider fails
+│   ├── decision_journal.py        # Decision types, measured outcomes, assessment, mentor recall
+│   ├── decision_exports.py        # Code for each decision; project report (.md)
+│   ├── reflection_scoring.py      # Rubric for the quality of learner reasoning and outcome notes
+│   ├── decision_timeline.py       # Decision Timeline figure and revision stories
+│   ├── portfolio_analysis.py      # Data dictionary, cleaning log, plain-language findings, model results
+│   ├── notebook_builder.py        # Publication-quality project notebook (9 sections + appendix)
+│   ├── notebook_runner.py         # Runs a notebook in-process and keeps outputs and figures
+│   ├── portfolio.py               # Readiness checklist, README, GitHub-ready repository zip, model metrics
+│   ├── portfolio_publish.py       # Project report and the publish check on the repository zip
+│   ├── project_roadmap.py         # Project roadmap: title, target, difficulty, time, stages, models, outcomes
+│   ├── project_coach.py           # Predict-then-compare challenges for every stage
+│   ├── project_rubric.py          # Evidence-based project rubric and self-assessment comparison
+│   ├── reasoning_analytics.py     # Reasoning growth: trend, weakest category, revisions, journal quality
+│   ├── release_check.py           # Release verification run from System Diagnostics
+│   ├── completion_analytics.py    # Milestones, completion funnel, drop-off, backfill (primary product KPI)
+│   ├── ai_errors.py               # Classifies OpenAI errors (quota vs rate limit...), safe logging
+│   ├── runtime_config.py          # DEBUG_MODE and other runtime settings
 │   ├── dataset_generator.py       # Mess injection, generation, summaries, CSV bytes
 │   ├── domain_template.py         # DomainTemplate type
 │   ├── templates_general.py       # General domain catalogue
@@ -117,7 +160,9 @@ ml_mentor_ai/
 │   ├── 4_Dataset_Lab.py
 │   ├── 5_Notebook_Review.py
 │   ├── 6_My_Progress.py
-│   └── 7_Dataset_Workspace.py
+│   ├── 7_Dataset_Workspace.py
+│   ├── 8_Portfolio.py             # Portfolio Builder
+│   └── 9_Project_Analytics.py     # Settings: project completion funnel (aggregate only)
 ├── tests/
 │   ├── conftest.py                # Fresh in-memory database per test; OpenAI never called
 │   ├── test_supabase.py           # IDs, CRUD, Storage, real-SDK request checks, opt-in live test
@@ -129,9 +174,19 @@ ml_mentor_ai/
 │   ├── test_ui_standards.py       # Theme tokens, chart styling, no emojis in UI source or docs
 │   ├── test_diagnostics.py        # Every failure scenario against the real SDK; credential checks
 │   ├── test_schema_consistency.py # schema.sql vs code drift detection; startup schema guard
+│   ├── test_ai_resilience.py      # OpenAI failure modes via the real SDK, fallbacks, retry, logging
+│   ├── test_decision_journal.py   # Options, outcomes, assessments, mentor recall, exports (notebook runs)
+│   ├── test_learning_loop.py      # Reflection scoring, timeline, reason revisions, portfolio storage
+│   ├── test_portfolio.py          # Notebook runner, executed notebook, readiness, README, repository zip
+│   ├── test_completion_analytics.py # Milestones, funnel, recorded once, never raises, backfill, paging
+│   ├── test_project_coach.py      # Roadmap, predict-then-compare, rubric, growth analytics, publish and release checks
+│   ├── test_migrations.py         # Migration lint, schema.sql is current, pending, optional real Postgres
 │   └── test_readiness_assessment.py
 ├── docs/
 │   ├── ARCHITECTURE.md            # Architecture, schema ER diagram, service and page flows
+│   ├── MIGRATIONS.md              # How schema changes are made and applied
+│   ├── PILOT_TESTING.md           # How to run the learner pilot and read the funnel
+│   ├── RELEASE_NOTES.md           # This release: verification steps, changes, points for review
 │   └── TROUBLESHOOTING.md         # Deployment troubleshooting: causes, SQL checks, fixes
 ├── generated_datasets/            # Kept for layout; files live in Supabase Storage
 └── uploads/                       # Kept for layout; files live in Supabase Storage
@@ -145,18 +200,24 @@ ml_mentor_ai/
 | `progress` | `student_id`, `path`, `lesson`, `status`, `score`, `reflection`, `updated_at` (unique per student and lesson) |
 | `notebook_reviews` | `student_id`, `filename`, `score`, `feedback` (jsonb, incl. static analysis), `notebook_path`, `report_path` |
 | `generated_datasets` | `student_id`, `domain`, `difficulty`, `rows`, `dataset_name`, `storage_path` |
+| `decision_journal` | `student_id`, `upload_id`, `decision_type`, `subject`, `choice`, `reason`, `outcome`, `details` (jsonb: measured outcome, assessment). Feature table for the Decision Journal |
 | `uploaded_datasets` | `student_id`, `filename`, `file_format`, `rows`, `columns`, `profile` (jsonb), `journey_stage` (0-7), `storage_path`. Learners' own files for the Dataset Workspace; separate from `generated_datasets` (Dataset Lab). A feature table: if it is missing, only the Workspace is disabled |
+| `portfolio_projects` | `student_id`, `upload_id` (unique), `title`, `problem_statement`, `audience`, `key_findings`, `limitations`, `next_steps`, `what_i_learned`. Feature table for the Portfolio Builder |
+| `stage_predictions` | `student_id`, `upload_id`, `stage`, `challenge`, `subject`, `predicted_choice`, `expectation`, `reason`, `mentor_choice`, `actual`, `matched`, `details` (jsonb). Feature table for the Project Coach (migration 005). `portfolio_projects.self_assessment` (jsonb) holds the rubric self-ratings |
+| `project_events` | `student_id`, `project_key`, `upload_id`, `event`, `details`, `created_at`; unique per (project, milestone). Feature table for Project Analytics (migration 006) |
 | `student_id_counters` | Per-year counter behind `allocate_student_id()` |
+| `schema_migrations` | Which migrations this database has applied |
 
 Private buckets: `notebooks`, `datasets`, `reports`, `workspace`. Object keys start with the learner's `student_id`.
 
-Already ran an earlier `schema.sql`? Run the current file again: it is idempotent and only adds what is missing.
+**Schema changes are migrations** in `database/migrations/`. A new project runs `schema.sql` once (generated from the migrations). An existing project applies only what is pending: **System Diagnostics** lists it and shows the SQL to copy. Learner data is never deleted. See [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
 ## Testing
 
 ```bash
-pytest                       # about 320 tests, under 10 s, no network or secrets needed
-python -m database.schema_consistency   # schema.sql vs code: tables, columns, functions, buckets
+pytest                       # about 450 tests, under 15 s, no network or secrets needed
+python -m database.schema_consistency   # migrations vs code: tables, columns, functions, buckets
+python -m database.migrator check       # migration rules, and schema.sql matches the migrations
 ```
 
 `test_supabase.py` checks the data layer three ways: against the in-memory backend (which mirrors the schema's constraints and the sequential ID default); against the **real** `supabase-py` SDK through a mocked HTTP transport (exact PostgREST and Storage requests); and, optionally, against your live project (`RUN_LIVE_SUPABASE_TESTS=1`).

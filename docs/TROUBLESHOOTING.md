@@ -12,7 +12,7 @@ Open **Settings, System Diagnostics** in the app (it also works before onboardin
 | Supabase client | The SDK can be created from those values |
 | Connection test (SELECT 1) | Supabase answers and `health_check()` returns 1 |
 | Write permission (RLS) | The key can write past Row Level Security. It inserts a row that the `student_id` CHECK rejects, so nothing is saved |
-| Tables | All six tables exist: `student_id_counters`, `users_profile`, `progress`, `notebook_reviews`, `generated_datasets`, `uploaded_datasets` |
+| Tables | All seven tables exist: `student_id_counters`, `users_profile`, `progress`, `notebook_reviews`, `generated_datasets`, `uploaded_datasets`, `decision_journal` |
 | Storage buckets | All four buckets exist and can be listed: `notebooks`, `datasets`, `reports`, `workspace` |
 | OpenAI | The key works and the configured model is available |
 
@@ -34,11 +34,12 @@ Table 'uploaded_datasets' does not exist in the database.
 | You see | Go to |
 |---|---|
 | `PGRST205`, "Could not find the table" | [4. Missing tables](#4-missing-tables) |
-| `PGRST202`, "Could not find the function" | [3. schema.sql not run](#3-schemasql-not-run-or-out-of-date) |
+| `PGRST202`, "Could not find the function" | [3. Schema not set up](#3-schema-not-set-up-or-migrations-pending) |
 | `HTTP 401`, "Invalid API key", `PGRST301` | [2. Incorrect SUPABASE_KEY](#2-incorrect-supabase_key) |
 | `42501`, "row-level security", "permission denied", `HTTP 403` | [6. RLS issue](#6-rls-issue) and [7. Wrong key type](#7-wrong-key-type) |
 | "Bucket not found" | [5. Missing storage buckets](#5-missing-storage-buckets) |
 | `ConnectError`, "Name or service not known", timeouts | [1. Incorrect SUPABASE_URL](#1-incorrect-supabase_url) |
+| "AI temporarily unavailable", `RateLimitError`, `insufficient_quota` | [8. AI provider errors](#8-ai-provider-errors-openai) |
 | "Supabase credentials missing." | [0. Secrets not loaded](#0-secrets-not-loaded) |
 
 > **An `APIError` means Supabase was reached and refused the request.** The URL is almost certainly right. The cause is the key, the schema, or permissions (sections 2 to 7). A `ConnectError` or timeout means the URL or the project itself (section 1).
@@ -48,7 +49,7 @@ Table 'uploaded_datasets' does not exist in the database.
 > - the Dataset Workspace shows "not set up yet" and can't save datasets;
 > - System Diagnostics lists the missing table and bucket.
 >
-> Fix: re-run `database/schema.sql` (section 3).
+> Fix: apply the pending migrations shown in System Diagnostics (section 3).
 
 ### Startup schema check
 
@@ -57,7 +58,7 @@ Every time the app starts (re-checked every 60 seconds), it confirms the live da
 | Missing | What happens |
 |---|---|
 | A **required** table: `student_id_counters`, `users_profile`, `progress`, `notebook_reviews` or `generated_datasets` | The app shows a **Database setup required** page naming the missing tables, with **Check again**. Nothing fails mid-page. |
-| A **feature** table: `uploaded_datasets` | The app runs normally. Only the Dataset Workspace is disabled, with a notice. |
+| A **feature** table: `uploaded_datasets`, `decision_journal`, `portfolio_projects`, `stage_predictions` or `project_events` | The app runs normally. Only that feature (Dataset Workspace, Decision Journal, Portfolio Builder, Project Coach or Project Analytics) is disabled, with a notice. |
 | The database cannot be reached | A warning at the top links to System Diagnostics. |
 
 ### Schema Consistency Check (for developers)
@@ -68,7 +69,7 @@ Before deploying a code change, run:
 python -m database.schema_consistency
 ```
 
-It compares `database/schema.sql` with the data layer (`models.py`, `diagnostics.py`, `memory_client.py`): every table, every column the code reads or writes, every `rpc()` function, and every storage bucket. It exits with code 1 and lists each drift, for example:
+It compares the migrations with the data layer (`core.py`, `models.py`, `workspace_store.py`, `diagnostics.py`, `memory_client.py`): every table, every column the code reads or writes, every `rpc()` function, and every storage bucket. It exits with code 1 and lists each drift, for example:
 
 ```text
 DRIFT: Code uses column 'uploaded_datasets.journey_stage' (models.py:372) but schema.sql does not define it.
@@ -139,7 +140,7 @@ The same check runs in `pytest` (`tests/test_schema_consistency.py`), so drift f
 
 **Fix:** paste the correct secret key, save, reboot. With an `sb_secret_` key and old SDK versions, `Invalid JWT` can appear. In that case run `pip install -U supabase`, or use the legacy `service_role` key.
 
-## 3. schema.sql not run, or out of date
+## 3. Schema not set up, or migrations pending
 
 **Symptoms:**
 - `PGRST202` "Could not find the function public.health_check" (or `allocate_student_id`).
@@ -153,10 +154,18 @@ select proname from pg_proc
 where proname in ('allocate_student_id', 'health_check');   -- expect: both rows
 ```
 
+- The **Migrations** check in System Diagnostics is red: "N pending" or "predates migrations".
+
+**Verify** which migrations the database has:
+```sql
+select version, name, applied_at from public.schema_migrations order by version;
+```
+An error saying the table does not exist means the database was set up before migrations were introduced.
+
 **Fix:**
-1. Open `database/schema.sql` from this repository.
-2. Copy all of it, paste it into a new query and click **Run**. Expect "Success. No rows returned".
-3. The script is idempotent: re-running it never deletes data. Always re-run it after updating the app.
+- **New project:** open `database/schema.sql`, copy all of it, paste it into a new query and click **Run**. Expect "Success. No rows returned".
+- **Existing project:** in System Diagnostics, open the pending migrations and copy the SQL shown, then run it in the SQL Editor. Each migration runs in a transaction, only adds what is missing, and records itself in `schema_migrations`. Re-running one is harmless.
+- Migrations never delete learner data. Details: [MIGRATIONS.md](MIGRATIONS.md).
 
 ## 4. Missing tables
 
@@ -166,7 +175,8 @@ where proname in ('allocate_student_id', 'health_check');   -- expect: both rows
 ```sql
 select t as missing_table
 from unnest(array['student_id_counters', 'users_profile', 'progress', 'notebook_reviews',
-                  'generated_datasets', 'uploaded_datasets']) as t
+                  'generated_datasets', 'uploaded_datasets', 'decision_journal',
+                  'portfolio_projects', 'stage_predictions', 'project_events', 'schema_migrations']) as t
 where to_regclass('public.' || t) is null;
 ```
 Expect **no rows**.
@@ -176,7 +186,7 @@ If tables exist but PostgREST still says it can't find them, its schema cache is
 notify pgrst, 'reload schema';
 ```
 
-**Fix:** re-run `database/schema.sql` (section 3), then rerun diagnostics.
+**Fix:** apply the pending migrations (section 3), then rerun diagnostics.
 
 ## 5. Missing storage buckets
 
@@ -193,7 +203,7 @@ Expect **no rows**. Also check that all buckets are private:
 select id, public from storage.buckets order by id;   -- public = false for all four
 ```
 
-**Fix:** re-run `database/schema.sql`, or go to **Storage, New bucket**, enter the exact name, leave **Public bucket** off and click **Create**. No storage policies are needed with the secret key.
+**Fix:** apply the pending migrations (section 3), or go to **Storage, New bucket**, enter the exact name, leave **Public bucket** off and click **Create**. No storage policies are needed with the secret key.
 
 ## 6. RLS issue
 
@@ -208,7 +218,7 @@ ML Mentor AI enables Row Level Security on every table **with no policies**. The
 ```sql
 select relname, relrowsecurity from pg_class
 where relname in ('users_profile', 'progress', 'notebook_reviews', 'generated_datasets',
-                  'uploaded_datasets', 'student_id_counters');   -- relrowsecurity = true
+                  'uploaded_datasets', 'decision_journal', 'student_id_counters');   -- relrowsecurity = true
 select tablename, policyname from pg_policies where schemaname = 'public';   -- expect no rows
 ```
 
@@ -234,6 +244,45 @@ select tablename, policyname from pg_policies where schemaname = 'public';   -- 
 **Fix:** replace `SUPABASE_KEY` with the secret key from **Settings, API Keys, Secret keys**, save, reboot.
 
 ---
+
+## 8. AI provider errors (OpenAI)
+
+When the AI provider fails, learners are not blocked:
+- **AI Instructor:** answers from the fallback mentor. With an active dataset, that means column explanations, a prioritised cleaning plan and the current Dataset Journey step. Without one, it teaches the lesson.
+- **Notebook Review:** grades with the static analysis.
+- **Dataset Workspace:** profiling, missing-value analysis, the column guide and the cleaning plan are all computed locally, so the Workspace never needs AI.
+
+A notice names the provider, model, error and likely causes, and has a **Retry** button that works without reloading the page.
+
+**Verify:** run **Settings, System Diagnostics**. The **AI health check** shows Provider, Model, API reachable, Model reachable and Completions. The completion test sends a 1-token request. It is the only check that detects quota and rate-limit problems, because looking up a model works even with no credit.
+
+| Shown | Meaning | Fix | Retry helps? |
+|---|---|---|---|
+| **Quota exhausted** (`RateLimitError`, HTTP 429, `insufficient_quota`) | Credits used up, monthly budget reached, or billing not set up | platform.openai.com: **Settings, Billing** (add credit) and **Limits** (raise the budget). New credit can take a few minutes to apply | No, not until billing is fixed |
+| **Rate limit exceeded** (HTTP 429, `rate_limit_exceeded`) | Requests or tokens per minute exceeded, e.g. a whole class at once | Wait the shown seconds; for classes, raise the usage tier | Yes, after the wait. The SDK also retries once automatically |
+| **Invalid API key** (HTTP 401) | Key wrong, revoked or from another organisation | Create a new key and update `OPENAI_API_KEY` | No |
+| **Model not available** (HTTP 404) | `OPENAI_MODEL` misspelled or not enabled for the project | Use `gpt-4o-mini` or a model the project can use | No |
+| **Access denied** (HTTP 403) | Project model permissions or unsupported region | Check the project's model access | No |
+| **Request timed out / Provider unreachable / Provider error** | Network problem or a provider outage | Check status.openai.com, then retry | Yes |
+
+With `DEBUG_MODE = true`, each AI failure is logged with the exception type, model, HTTP status and code, request id, rate-limit headers, estimated prompt tokens, `max_tokens`, and the provider's message (API keys redacted). Successful calls log their exact token usage and latency.
+
+## 9. Portfolio Builder
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "Portfolio Builder is not set up yet" | Migration 004 not applied | Apply it from System Diagnostics (section 3) |
+| "Project Coach is not set up yet", or saving rubric ratings fails | Migration 005 not applied | Apply it from System Diagnostics (section 3) |
+| Project Analytics shows no projects | Migration 006 not applied, or no learner has opened a dataset since | Apply pending migrations; milestones are recorded from then on. Use "Reconstruct earlier projects" for older saved work |
+| A milestone seems missing for a project | Tracking is best-effort and never interrupts learners; a failed write is only logged | Check the server log for "Could not record project events". The milestone is recorded again the next time the learner opens the project |
+| Release verification step 4 or 5 fails | The server cannot build or package the sample project | The detail names the cause; most often `scikit-learn` or `matplotlib` is missing from the installed packages |
+| Publish check fails in the Export tab | The repository would need manual editing | Each failing check says what is wrong (for example an empty section); fix it in the Write tab and build again |
+| "Exported without sklearn on this server" | `scikit-learn` not installed | Check `requirements.txt` sits next to `app.py` and lists `scikit-learn`, then reboot the app. The export still works; modeling results appear when the learner runs the notebook |
+| `ModuleNotFoundError: matplotlib` | `matplotlib` not installed | Same as above: it is in `requirements.txt` |
+| "The notebook stopped with an error: ..." | A cell failed on this dataset | The export includes outputs up to that cell. The message names the error; revising the related decision (for example a different missing-value strategy) usually fixes it |
+| "The dataset file is not available" | The upload's file is missing from the `workspace` bucket | Re-upload the dataset in the Dataset Workspace |
+
+Reasoning scores are computed locally from a rubric (no AI call), so they work even when the AI provider is unavailable.
 
 ## When every check passes
 

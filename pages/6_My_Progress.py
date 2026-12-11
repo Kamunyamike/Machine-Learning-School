@@ -5,7 +5,7 @@ import streamlit as st
 from components import session
 from components.session import db_guard, require_learner
 from components.onboarding import assessment_form, result_summary
-from components import ui
+from components import reasoning_dashboard, ui
 from components.ui import fmt_date
 from database import models
 from services import curriculum_manager as cm
@@ -64,6 +64,13 @@ with right:
     active = learner["learning_path"] or "machine_learning"
     show(charts.module_completion(cm.path_progress(active, s["completed_ids"])),
          "modules_chart", "")
+
+# Reasoning growth across every Decision Journal and prediction, computed locally.
+if s.get("decisions"):
+    with db_guard():
+        all_predictions = models.get_predictions(sid)
+    reasoning_dashboard.render(s["decisions"], {u["id"]: u["profile"] for u in s.get("uploads", [])},
+                               all_predictions)
 
 earned = sum(b["earned"] for b in s["badges"])
 ui.section(f"Skill badges: {earned} of {len(s['badges'])} earned")

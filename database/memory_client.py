@@ -41,6 +41,8 @@ class Response:
 UNIQUE = {
     "users_profile": [("student_id",)],
     "progress": [("student_id", "lesson")],
+    "portfolio_projects": [("upload_id",)],
+    "project_events": [("project_key", "event")],
 }
 STUDENT_ID_RE = re.compile(r"^MLA-[0-9]{4}-[0-9]{4,}$")
 
@@ -48,7 +50,14 @@ STUDENT_ID_RE = re.compile(r"^MLA-[0-9]{4}-[0-9]{4,}$")
 def format_student_id(year: int, number: int) -> str:
     """Same format as allocate_student_id() in schema.sql: MLA-2026-0001."""
     return f"MLA-{year:04d}-{number:04d}"
-CHILD_TABLES = ("progress", "notebook_reviews", "generated_datasets", "uploaded_datasets")
+# Timestamp columns that Postgres fills with DEFAULT now() (kept in step with
+# schema.sql by database/schema_consistency.py).
+CREATED_AT_TABLES = ("users_profile", "notebook_reviews", "generated_datasets", "uploaded_datasets",
+                     "decision_journal", "portfolio_projects", "stage_predictions", "project_events")
+UPDATED_AT_TABLES = ("users_profile", "progress", "uploaded_datasets", "decision_journal",
+                     "portfolio_projects", "stage_predictions")
+CHILD_TABLES = ("progress", "notebook_reviews", "generated_datasets", "uploaded_datasets",
+                "decision_journal", "portfolio_projects", "stage_predictions", "project_events")
 DEFAULTS = {
     "users_profile": {"level": "Beginner", "learning_path": None,
                       "recommended_path": None, "readiness": None},
@@ -56,6 +65,13 @@ DEFAULTS = {
     "notebook_reviews": {"notebook_path": None, "report_path": None},
     "generated_datasets": {"storage_path": None},
     "uploaded_datasets": {"storage_path": None, "journey_stage": 0},
+    "decision_journal": {"subject": "", "outcome": "", "details": {}},
+    "portfolio_projects": {f: "" for f in ("title", "problem_statement", "audience", "key_findings",
+                                           "limitations", "next_steps", "what_i_learned")}
+                          | {"self_assessment": {}},
+    "project_events": {"upload_id": None, "details": {}},
+    "stage_predictions": {"subject": "", "predicted_choice": "", "expectation": "", "reason": "",
+                          "mentor_choice": "", "actual": "", "matched": None, "details": {}},
 }
 
 
@@ -72,6 +88,8 @@ class _Query:
         self.filters: list[tuple[str, str, Any]] = []
         self.order_by: tuple[str, bool] | None = None
         self.limit_n: int | None = None
+        self.offset = 0
+        self.ignore_duplicates = False
 
     # --- operations ---------------------------------------------------------
     def select(self, *_cols: str, **_kw: Any) -> "_Query":
@@ -84,10 +102,12 @@ class _Query:
         self.op, self.payload = "insert", data
         return self
 
-    def upsert(self, data: dict | list, on_conflict: str = "", **_kw: Any) -> "_Query":
-        """Start an INSERT … ON CONFLICT (on_conflict columns) DO UPDATE of the sent columns."""
+    def upsert(self, data: dict | list, on_conflict: str = "", ignore_duplicates: bool = False,
+               **_kw: Any) -> "_Query":
+        """Start an INSERT … ON CONFLICT (on_conflict columns) DO UPDATE (or DO NOTHING when ignoring duplicates)."""
         self.op, self.payload = "upsert", data
         self.on_conflict = [c.strip() for c in on_conflict.split(",") if c.strip()]
+        self.ignore_duplicates = ignore_duplicates
         return self
 
     def update(self, data: dict, **_kw: Any) -> "_Query":
@@ -116,6 +136,11 @@ class _Query:
         self.order_by = (col, desc)
         return self
 
+    def range(self, start: int, end: int, **_kw: Any) -> "_Query":
+        """Return rows start..end inclusive (PostgREST paging)."""
+        self.offset, self.limit_n = start, end - start + 1
+        return self
+
     def limit(self, n: int, **_kw: Any) -> "_Query":
         """Return at most ``n`` rows."""
         self.limit_n = n
@@ -140,11 +165,12 @@ class _Query:
                     col, desc = self.order_by
                     out.sort(key=lambda r: (r.get(col) is None, r.get(col)), reverse=desc)
                 if self.limit_n is not None:
-                    out = out[: self.limit_n]
+                    out = out[self.offset: self.offset + self.limit_n]
                 return Response(copy.deepcopy(out))
             if self.op in ("insert", "upsert"):
                 items = self.payload if isinstance(self.payload, list) else [self.payload]
-                return Response([copy.deepcopy(self._write(rows, dict(i))) for i in items])
+                written = [self._write(rows, dict(i)) for i in items]
+                return Response([copy.deepcopy(w) for w in written if w is not None])
             if self.op == "update":
                 out = []
                 for r in rows:
@@ -166,7 +192,7 @@ class _Query:
     def _key(self, row: dict, cols: tuple[str, ...]) -> tuple:
         return tuple(row.get(c) for c in cols)
 
-    def _write(self, rows: list[dict], item: dict) -> dict:
+    def _write(self, rows: list[dict], item: dict) -> dict | None:
         # Column default (allocate_student_id), CHECK on the id format, FKs for child rows.
         if self.table == "users_profile" and "student_id" not in item:
             year = datetime.now(timezone.utc).year
@@ -183,6 +209,8 @@ class _Query:
             cols = tuple(self.on_conflict)
             for r in rows:
                 if self._key(r, cols) == self._key(item, cols):
+                    if self.ignore_duplicates:  # ON CONFLICT DO NOTHING: nothing is returned
+                        return None
                     r.update(item)  # PostgREST updates only the columns sent
                     return r
         for cols in UNIQUE.get(self.table, []):
@@ -193,12 +221,10 @@ class _Query:
         row = {**DEFAULTS.get(self.table, {}), **item}
         row.setdefault("id", self.db.next_id[self.table])
         now = _now()
-        if self.table == "progress":
-            row.setdefault("updated_at", now)
-        else:
+        if self.table in CREATED_AT_TABLES:
             row.setdefault("created_at", now)
-            if self.table == "users_profile":
-                row.setdefault("updated_at", now)
+        if self.table in UPDATED_AT_TABLES:
+            row.setdefault("updated_at", now)
         rows.append(row)
         return row
 

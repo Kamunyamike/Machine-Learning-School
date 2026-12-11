@@ -95,7 +95,7 @@ if ds is not None:
         st.session_state["ws_view"] = {
             "filename": file_name, "format": "csv", "data": data, "df": df,
             "profile": dp.profile_dataset(df, file_name), "upload_id": None, "stage": 0,
-            "key": f"lab:{file_name}"}
+            "key": f"lab:{file_name}", "origin": "dataset_lab"}
         st.switch_page("pages/7_Dataset_Workspace.py")
 
     tab_preview, tab_quality, tab_ex, tab_key = st.tabs(

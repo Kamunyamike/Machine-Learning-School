@@ -8,6 +8,7 @@ notebook_reviews.
 import streamlit as st
 
 from components import session
+from components.errors import render_ai_notice
 from components.session import db_guard, require_learner
 from components import ui
 from components.ui import fmt_date, render_review, render_static_analysis, service_notices
@@ -61,7 +62,8 @@ if uploaded is not None:
                     st.text(f"[Cell {cell.index}] {out[:300]}")
 
     ui.section("Step 2. Instructor feedback")
-    if st.button("Get feedback", type="primary"):
+    retry = st.session_state.pop("review_retry", False)
+    if st.button("Get feedback", type="primary") or retry:
         with st.spinner("Reviewing your notebook"):
             report = nr.review_notebook(parsed, analysis)
             report_md = nr.report_markdown(uploaded.name, report, name, sid)
@@ -78,6 +80,13 @@ last = st.session_state.get("last_review")
 if last:
     review_id, fname, report, report_md = last
     ui.section(f"Feedback: {fname}")
+    if report.get("ai_error"):
+        if render_ai_notice(report["ai_error"], key=f"retry_review_{review_id}",
+                            retry_label="Retry AI review") and uploaded is not None:
+            st.session_state["review_retry"] = True
+            st.rerun()
+        if uploaded is None:
+            st.caption("Upload the notebook again to retry the AI review.")
     render_review(report, key=f"current_{review_id}")
     st.download_button("Download report (.md)", report_md.encode("utf-8"),
                        file_name=f"{fname.rsplit('.', 1)[0]}_review.md", mime="text/markdown")

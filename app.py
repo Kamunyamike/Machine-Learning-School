@@ -31,6 +31,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 # Reachable before onboarding too: a broken database also breaks onboarding.
 diagnostics = st.Page(diagnostics_page, title="System Diagnostics", url_path="diagnostics")
+analytics = st.Page("pages/9_Project_Analytics.py", title="Project Analytics", url_path="analytics")
 errors.register_diagnostics_page(diagnostics)
 
 # Startup schema validation: a missing required table shows a setup page, not a runtime error.
@@ -69,6 +70,7 @@ elif session.is_onboarded():
             st.Page("pages/7_Dataset_Workspace.py", title="Dataset Workspace"),
             st.Page("pages/4_Dataset_Lab.py", title="Dataset Lab"),
             st.Page("pages/5_Notebook_Review.py", title="Notebook Review"),
+            st.Page("pages/8_Portfolio.py", title="Portfolio Builder"),
         ],
         "Progress": [
             st.Page("pages/6_My_Progress.py", title="My Progress"),
@@ -77,6 +79,7 @@ elif session.is_onboarded():
             st.Page(theme_page, title="Theme", url_path="theme"),
             st.Page(reset_page, title="Reset Session", url_path="reset"),
             diagnostics,
+            analytics,
         ],
     }
     with st.sidebar:
@@ -88,7 +91,7 @@ elif session.is_onboarded():
                 f"<div style='margin-top:.45rem'><span class='mm-id'>{sid}</span></div></div>")
         st.toggle("Focus mode", value=tm.focus_mode(), key=FOCUS_TOGGLE, on_change=_sync_focus_toggle)
 else:
-    pages = {"": [st.Page(onboarding_page, title="Welcome", default=True)], "Settings": [diagnostics]}
+    pages = {"": [st.Page(onboarding_page, title="Welcome", default=True)], "Settings": [diagnostics, analytics]}
 
 if schema["error"]:
     st.warning(f"Database check failed: {schema['error']}")

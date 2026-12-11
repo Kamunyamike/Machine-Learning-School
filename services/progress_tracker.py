@@ -59,6 +59,8 @@ BADGES: list[Badge] = [
           lambda s: s.get("datasets_uploaded", 0) >= 1),
     Badge("full_journey", "Full Journey", "Reach step 8 of the Dataset Journey",
           lambda s: s.get("journey_steps_reached", 0) >= 8),
+    Badge("decision_maker", "Decision Maker", "Record a reasoned decision in all six Decision Journal "
+          "categories", lambda s: s.get("decision_types_covered", 0) >= 6),
     Badge("first_review", "Feedback Seeker", "Submit your first notebook for review",
           lambda s: s["notebooks_reviewed"] >= 1),
     Badge("high_scorer", "High Scorer", "Score 80+ on a notebook review",
@@ -158,6 +160,7 @@ def get_summary(student_id: str) -> dict[str, Any]:
     datasets = models.get_datasets(student_id)
     reviews = models.get_reviews(student_id)
     uploads = models.get_uploads(student_id)
+    decisions = models.get_decisions(student_id)
 
     completed = [r for r in progress if r["status"] == "completed"]
     completed_ids = {r["lesson"] for r in completed}
@@ -185,6 +188,8 @@ def get_summary(student_id: str) -> dict[str, Any]:
         "notebooks_reviewed": len(reviews),
         "datasets_uploaded": len(uploads),
         "journey_steps_reached": max((u["journey_stage"] + 1 for u in uploads), default=0),
+        "decisions_recorded": len(decisions),
+        "decision_types_covered": len({d["decision_type"] for d in decisions}),
         "avg_review_score": round(sum(scores) / len(scores)) if scores else 0,
         "best_review_score": max(scores) if scores else 0,
         "avg_confidence": (round(sum(r["score"] or 0 for r in completed) / len(completed))
@@ -193,6 +198,7 @@ def get_summary(student_id: str) -> dict[str, Any]:
         "datasets": datasets,
         "reviews": reviews,
         "uploads": uploads,
+        "decisions": decisions,
     }
     summary["badges"] = [
         {"id": b.id, "name": b.name, "description": b.description,

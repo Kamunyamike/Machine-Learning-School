@@ -88,7 +88,7 @@ Returning learners resume by entering their Student ID. It works like a short ac
 
 ## 3. Supabase schema
 
-The source of truth is [`database/schema.sql`](../database/schema.sql). It has been validated on PostgreSQL 16 and is idempotent.
+The source of truth is the ordered migrations in [`database/migrations/`](../database/migrations/). [`database/schema.sql`](../database/schema.sql) is generated from them (`python -m database.migrator build`) so a new project needs one paste. Both have been validated on PostgreSQL 16 and are idempotent. The workflow is in [MIGRATIONS.md](MIGRATIONS.md).
 
 ```mermaid
 erDiagram
@@ -96,6 +96,7 @@ erDiagram
     users_profile ||--o{ notebook_reviews : "student_id"
     users_profile ||--o{ generated_datasets : "student_id"
     users_profile ||--o{ uploaded_datasets : "student_id"
+    uploaded_datasets ||--o{ decision_journal : "upload_id"
 
     users_profile {
         bigint id PK
@@ -152,6 +153,19 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
+    decision_journal {
+        bigint id PK
+        text student_id FK
+        bigint upload_id FK
+        text decision_type "target | missing_values | duplicates | encoding | scaling | model"
+        text subject "column, or empty for the whole dataset"
+        text choice "what the learner chose"
+        text reason "why"
+        text outcome "learner's note on what happened after"
+        jsonb details "measured outcome, assessment, previous choice"
+        timestamptz created_at
+        timestamptz updated_at
+    }
 ```
 
 Foreign keys use `ON DELETE CASCADE`, so deleting a profile removes the learner's rows. RLS is enabled with no policies, so the public key can access nothing.
@@ -163,7 +177,9 @@ Foreign keys use `ON DELETE CASCADE`, so deleting a profile removes the learner'
 | `datasets` | `<student_id>/<UTC timestamp>_<dataset_name>.csv` |
 | `workspace` | `<student_id>/<UTC timestamp>_<filename>` (learner's own CSV, Excel or Parquet) |
 
-**Upgrading an existing project:** re-run `schema.sql`. It is idempotent and adds `uploaded_datasets` and the `workspace` bucket without touching existing data.
+`portfolio_projects` (migration 004) holds the learner-written parts of a portfolio project, one row per uploaded dataset (`upload_id` unique, cascades with the upload). `schema_migrations` records applied versions.
+
+**Upgrading an existing project:** apply the pending migrations listed by System Diagnostics. They only add tables, columns, indexes, functions and buckets; a linter rejects any statement that could delete data. The upgrade from the previous release's `schema.sql` was tested on PostgreSQL 16 with learner data: every row and Student ID was preserved and allocation continued at the next number.
 
 ---
 
@@ -349,6 +365,51 @@ sequenceDiagram
 * **Offline mode:** without an OpenAI key, each step returns dataset-specific guidance and runnable code using the learner's file name and columns.
 * The Dataset Lab's "Learn using this dataset" button opens a generated dataset in the Workspace, so practice data and real data follow the same journey.
 
+### 4.6.1 Decision Journal
+
+`decision_journal` holds one row per learner decision on a dataset. It is append-only: a revised decision is a new row, so learners can see how their thinking changed.
+
+* **Decision types:** six, defined in `services/decision_journal.py`: target, missing values, duplicates, encoding, scaling, model. The options offered come from the profile, e.g. median/mean only for numeric columns, and classifiers only for a categorical target.
+* **What is stored:** for each decision, the choice, the learner's reason (required), and what happened after. "What happened after" has two parts: a **measured outcome** computed on the learner's data (rows removed, values filled, indicator columns created, class balance, the majority-class baseline to beat) and the learner's own note, added later.
+* **Assessment:** each decision gets a deterministic verdict (appropriate / worth revisiting / may cause problems) with a reason. Examples: one-hot on a nominal column, ordinal encoding on a nominal one, mean imputation of a skewed column, scaling judged against the chosen model. It is shown only after the learner records the decision, so they commit to their reasoning first.
+* **Mentor recall:**
+  - The AI system prompt includes the journal with rules to refer back, e.g. "Earlier you decided to use One-Hot Encoding on water_source. That choice was appropriate because the variable is nominal".
+  - The dataset welcome message recalls the latest decision.
+  - The fallback mentor answers with the same recap sentences.
+* **Exports** (`services/decision_exports.py`):
+  - **Notebook:** a self-documenting notebook in pipeline order, with a Markdown cell (choice, why, what happened, assessment, revisions) before each code cell, plus reflection questions. Generated notebooks were executed end to end for every Dataset Lab domain with 12 decision mixes (156 runs).
+  - **Report:** a Markdown project report with the decision table, decision log, open issues and reflection questions.
+* **Progress:** decisions appear in Home's recent activity. The Decision Maker badge needs a reasoned decision in all six categories.
+
+### 4.6.2 Reflection scoring and the Decision Timeline
+
+* **Reflection scoring** (`services/reflection_scoring.py`) is a deterministic rubric, so scores are explainable, instant and free. A reason is scored 0-3 on four criteria: **evidence** (facts from the data: column names, numbers, data terms), **reasoning** (connectives and concepts relevant to the decision type), **alternatives** (naming or rejecting another option) and **consequence** (what the learner expects and how they will check it). Very short reasons are capped. Levels: Emerging, Developing, Proficient, Strong. Outcome notes are scored on observation, interpretation, comparison and next step.
+* Each score comes with one tip targeting the weakest criterion, using the learner's own data ("Add a fact from your data, for example: `water_source` has 9.1% missing").
+* Learners can **improve a reason**: the new wording is scored, and the earlier wording and score are kept in `details.reason_history`.
+* The mentor sees each decision's score and weakest criterion and, below 55, coaches that criterion.
+* **Decision Timeline** (`services/decision_timeline.py`): a Plotly chart (one lane per decision type, colour by assessment, diamonds for revisions, dotted links between versions) and revision stories in plain language. My Progress shows the average score and its trend.
+
+### 4.6.3 Portfolio Builder and the publication-quality notebook
+
+* `services/notebook_builder.py` builds the project notebook in nine sections: overview, setup, data, cleaning, exploratory analysis, feature preparation, modeling, evaluation, reflections, plus an appendix. Each decision is a Markdown callout next to the code that implements it. Constants (`DATA_PATH`, `TARGET`, `RANDOM_STATE`) are set once, so the notebook is reproducible.
+* Evaluation always compares the model with a majority-class (or mean) baseline and reports balanced accuracy or MAE and R2, so imbalanced data cannot hide a weak model.
+* `services/notebook_runner.py` executes the notebook in-process (matplotlib Agg backend, one run at a time) and stores outputs and figures in the cells, so the notebook renders with results on GitHub. If scikit-learn is unavailable it stops quietly before modeling and adds a "run this notebook" note.
+* `services/portfolio_analysis.py` writes plain-language findings from the cleaned data (group rates and numeric differences above minimum thresholds, so trivial gaps are not reported).
+* `services/portfolio.py` holds the readiness checklist (eight sections, each with a next action), the README write-up and the repository zip (README, executed notebook, figures, decision log, cleaning log, data dictionary, `requirements.txt`, `.gitignore`; the data file only if the learner opts in).
+* `pages/8_Portfolio.py`: Write (the learner's sections, saved to `portfolio_projects`), Rubric, Preview (the README as GitHub shows it) and Export (evaluation prediction, build, publish check, downloads).
+* `services/portfolio_publish.py` writes `reports/project_report.md` and runs nine publish checks on the zip exactly as GitHub would see it: README title, links and figures resolve, the notebook is valid with no error outputs, no machine-specific paths, requirements cover the imports, `.gitignore`, no empty sections, no placeholder text, project report included.
+
+### 4.6.4 The Project Coach: roadmap, predict-then-compare, rubric, reasoning growth
+
+The product is a machine learning project coach. The flagship flow is: upload dataset, understand it, make decisions, explain them, get feedback, build and evaluate models, create the notebook, create the portfolio project. Everything below is computed locally (no AI call), so it works when the AI provider is unavailable.
+
+* **Project roadmap** (`services/project_roadmap.py`): from the profile alone, on upload. Title from the target (`income_kes` becomes "Predict income (KES)"), difficulty from size and messiness (rows, columns, missing share, cleaning issues, many-label categories, imbalance, text or date columns), estimated time per stage, seven stages with tasks written for this dataset, two recommended models from the existing curriculum (an interpretable baseline and Random Forest) and learning outcomes. Stage status comes from the journal, predictions and portfolio, so the roadmap is also the progress view.
+* **Project Coach** (`services/project_coach.py`, `components/project_coach_ui.py`): nine challenges across six stages (target, duplicates, missing values, which group stands out, strongest numeric feature, encoding, feature scales, model and baseline, beating the baseline). The learner gives a choice, an expectation and a reason before seeing anything; `compare()` returns the mentor's choice (the first option the Decision Journal rules assess as appropriate), the assessment of the learner's choice, the actual result measured on the data, how close the estimate was, the reasoning score and a takeaway question. Results are stored in `stage_predictions`. The evaluation prediction is checked when the Portfolio Builder runs the notebook.
+* **Project rubric** (`services/project_rubric.py`, `components/rubric_ui.py`): Dataset Understanding 20, Data Cleaning 15, EDA 15, Feature Engineering 15, Modeling 20, Communication 15. Each category has 4 to 6 criteria tied to evidence; wrong predictions never cost points. The learner rates themselves first (`portfolio_projects.self_assessment`), then sees the evidence beside each rating and the three changes worth the most points. The rubric report is left out of the public repository unless the learner opts in.
+* **Reasoning Growth Dashboard** (`services/reasoning_analytics.py`, `components/reasoning_dashboard.py`, on My Progress): trend of reasoning scores (first third against last third, with a rolling average), the gain from rewritten reasons, the weakest rubric criterion for reasons and for outcome notes, choice changes and reason rewrites per decision type, journal quality (reasoning 40, notes written 20, note quality 20, decision coverage 20) and prediction agreement and accuracy.
+* **Project Completion Analytics** (`services/completion_analytics.py`, `database/analytics_store.py`, `components/tracking.py`, `pages/9_Project_Analytics.py`): the primary product KPI. A project is one dataset of one learner (`project_key` = student, file name and shape, stable before and after the dataset is saved). Seven milestones are recorded the first time they are reached, in `project_events` (unique per project and milestone; inserts ignore duplicates): dataset uploaded, roadmap generated, cleaning, EDA, feature engineering (the roadmap's rules), model trained (the notebook run trained it, or a result with a number was recorded) and portfolio exported (zip or notebook downloaded). Tracking is best-effort: it never raises into the learner's flow, and each milestone is written at most once per session. The funnel groups projects by start date and shows reached, percent of started, conversion from the previous step, where projects stopped (furthest milestone), the biggest drop and median time from upload. Counts only; optional `ANALYTICS_PASSWORD`. Projects saved before tracking can be reconstructed (marked backfilled, excluded by default and never used for timings).
+* **Release verification** (`services/release_check.py`, System Diagnostics): migrations applied, database health, Portfolio Builder tables readable, a sample notebook built and run on the server, and its repository zip passing every publish check. Read-only.
+
 ### 4.7 Theme, layout and Focus Mode
 
 * `components/theme_manager.py` holds both palettes as `Theme` tokens. The native Streamlit theme (`.streamlit/config.toml`) is Dark Blue. The Light theme is a CSS-variable layer injected on every run, so switching is instant and lasts for the session.
@@ -370,7 +431,12 @@ sequenceDiagram
   It produces a copyable report with no secrets. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 * **Startup schema validation** (`components/schema_guard.py`, cached 60 s per project):
   - **Required tables** (`models.REQUIRED_TABLES`): if one is missing, the app shows a "Database setup required" page instead of failing at runtime.
-  - **Feature tables** (`models.FEATURE_TABLES`, currently `uploaded_datasets`): if one is missing, only its feature is disabled. `get_uploads()` returns `[]`, and saving raises a clear `DatabaseError`.
+  - **Feature tables** (`models.FEATURE_TABLES`: `uploaded_datasets` for the Dataset Workspace, `decision_journal` for the Decision Journal): if one is missing, only its feature is disabled. Reads return `[]`, and saving raises a clear `DatabaseError`.
+* **AI resilience:**
+  - `services/ai_errors.py` classifies OpenAI failures by provider, model, status and code. It distinguishes `insufficient_quota` (billing; not retryable) from `rate_limit_exceeded` (retryable after `retry-after`), as well as auth, model, permission, timeout, connection and server errors.
+  - On failure, `services/fallback_mentor.py` answers from the dataset profile, using `services/dataset_guidance.py` for column explanations and the cleaning plan, and from the lesson context. The reviewer uses static analysis.
+  - Pages show the notice with a **Retry** button. Fallback replies are never sent back to the model.
+  - System Diagnostics runs an AI health check: provider and key, model, API reachable, model reachable, and a 1-token completion.
 * **Schema Consistency Check** (`database/schema_consistency.py`, `python -m database.schema_consistency`): statically compares `schema.sql` with the data-layer code. It covers tables, the columns used in filters, orders, upserts, inserts and updates, `rpc()` functions, buckets and the in-memory store. It runs in the test suite, so drift between the repository's schema and code fails CI.
 
 ---
@@ -426,6 +492,8 @@ flowchart TD
 | 11 | Build spec alignment: sequential IDs allocated in Postgres, single curriculum file with outcomes, learning objectives per domain, Plotly chart module, every file < 500 lines, root DEPLOYMENT.md, VS Code config | Done |
 | 12 | UX refinement: no emojis, Dark Blue and Light themes, Focus Mode, grouped navigation, Home redesign | Done, checked in the browser in both themes |
 | 13 | Dataset Workspace (`uploaded_datasets`, `workspace` bucket, profiler) and AI Dataset Mentor (8-step journey) | Done, `test_dataset_workspace`, `test_ui_standards` |
+| 14 | Diagnostics, startup schema validation, schema consistency check, AI resilience (fallback mentor, retry) | Done, `test_diagnostics`, `test_schema_consistency`, `test_ai_resilience` |
+| 15 | Decision Journal (`decision_journal`): record, measure, assess, mentor recall, notebook and report exports | Done, `test_decision_journal`; 156 generated notebooks executed |
 
 ---
 

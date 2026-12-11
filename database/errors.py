@@ -16,12 +16,15 @@ Recognised failures (see DEPLOYMENT.md, "Troubleshooting the database"):
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
-SCHEMA_FIX = ("Run the whole of database/schema.sql in Supabase: SQL Editor, New query, paste, Run. "
-              "It is safe to re-run.")
+SCHEMA_FIX = ("New project: run database/schema.sql once in Supabase (SQL Editor, New query, paste, Run). "
+              "Existing project: apply the pending migrations listed under Settings, System Diagnostics, "
+              "Migrations. Both only add what is missing and never delete data.")
 KEY_FIX = ("Set SUPABASE_KEY to the project's secret key (Settings, API Keys, 'sb_secret_...') or the "
            "legacy service_role key, from the same project as SUPABASE_URL.")
 URL_FIX = ("Set SUPABASE_URL to exactly https://<project-ref>.supabase.co (no path, no trailing "
@@ -60,12 +63,36 @@ def _first(*values: Any) -> str:
     return ""
 
 
+def _unwrapped_body(details: str) -> dict[str, Any] | None:
+    """The JSON error body that some postgrest versions leave unparsed in ``details`` (as b'{...}')."""
+    text = details.strip()
+    if text.startswith(("b'", 'b"')):
+        try:
+            text = ast.literal_eval(text).decode("utf-8", "replace")
+        except (ValueError, SyntaxError):
+            return None
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
 def _raw_fields(exc: BaseException) -> tuple[str, str, str, str]:
     """(message, code, status, details) from postgrest, storage3, httpx or plain exceptions."""
     message = _first(getattr(exc, "message", None), str(exc), repr(exc))
     code = _first(getattr(exc, "code", None))
     status = _first(getattr(exc, "status", None), getattr(exc, "status_code", None))
     details = _first(getattr(exc, "details", None), getattr(exc, "hint", None))
+    if message == "JSON could not be generated":  # postgrest <2.34 on some error responses
+        body = _unwrapped_body(details)
+        if body:
+            if code.isdigit() and len(code) == 3 and not status:
+                status = code
+            message = _first(body.get("message"), body.get("msg"), body.get("error_description"),
+                             body.get("error"), message)
+            code = _first(body.get("code"), code if code != status else "")
+            details = _first(body.get("details"), body.get("hint"))
     response = getattr(exc, "response", None)
     if response is not None and not status:
         status = _first(getattr(response, "status_code", None))

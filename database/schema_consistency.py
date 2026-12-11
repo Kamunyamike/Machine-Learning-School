@@ -8,7 +8,8 @@ data layer. Pure static analysis: no database connection, nothing executed.
 It is also run by the test suite (tests/test_schema_consistency.py), so drift
 fails CI. What it compares:
 
-* Tables:    CREATE TABLE statements in schema.sql
+* Migrations: lint rules hold and schema.sql is the build of database/migrations/
+* Tables:    CREATE TABLE (and ALTER TABLE ... ADD COLUMN) statements in schema.sql
              vs models.TABLES (REQUIRED_TABLES + FEATURE_TABLES)
              vs every .table("...") call in database/models.py
              vs the in-memory store (memory_client CHILD_TABLES, DEFAULTS, UNIQUE)
@@ -31,7 +32,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "database" / "schema.sql"
-CODE_FILES = [ROOT / "database" / "models.py", ROOT / "database" / "diagnostics.py"]
+CODE_FILES = [ROOT / "database" / "models.py", ROOT / "database" / "workspace_store.py",
+              ROOT / "database" / "coach_store.py", ROOT / "database" / "analytics_store.py",
+              ROOT / "database" / "diagnostics.py"]
 FILTER_METHODS = {"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is_", "in_", "order"}
 WRITE_METHODS = {"insert", "upsert", "update"}
 NOT_COLUMNS = {"primary", "unique", "constraint", "check", "foreign", "exclude"}
@@ -85,12 +88,15 @@ def parse_schema(sql: str) -> SqlSchema:
             if word and word.group(1).lower() not in NOT_COLUMNS:
                 columns.add(word.group(1).lower())
         out.tables[m.group(1).lower()] = columns
+    for table, column in re.findall(
+            r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:public\.)?(\w+)\s+add\s+column\s+"
+            r"(?:if\s+not\s+exists\s+)?(\w+)", sql, re.IGNORECASE):
+        out.tables.setdefault(table.lower(), set()).add(column.lower())
     out.functions = {f.lower() for f in re.findall(
         r"create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?(\w+)", sql, re.IGNORECASE)}
-    bucket_block = re.search(r"insert\s+into\s+storage\.buckets.*?values(.*?)on\s+conflict", sql,
-                             re.IGNORECASE | re.DOTALL)
-    if bucket_block:
-        out.buckets = set(re.findall(r"\(\s*'([\w-]+)'", bucket_block.group(1)))
+    for bucket_block in re.finditer(r"insert\s+into\s+storage\.buckets.*?values(.*?)on\s+conflict", sql,
+                                    re.IGNORECASE | re.DOTALL):
+        out.buckets |= set(re.findall(r"\(\s*'([\w-]+)'", bucket_block.group(1)))
     return out
 
 
@@ -171,7 +177,8 @@ def _dict_keys(node: ast.AST, assigned: dict[str, list[str]]) -> list[str]:
 def scan_code(path: Path) -> CodeUsage:
     """Find .table(...) chains, their columns, and .rpc(...) calls in one Python file."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    consts = _module_constants(tree)
+    shared = ROOT / "database" / "core.py"   # table-name constants imported from database.core
+    consts = {**_module_constants(ast.parse(shared.read_text(encoding="utf-8"))), **_module_constants(tree)}
     usage = CodeUsage()
     for func in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
         assigns = _assigned_keys(func)
@@ -220,7 +227,7 @@ def check(schema_sql: str | None = None) -> list[str]:
 
     schema = parse_schema(schema_sql if schema_sql is not None else SCHEMA.read_text(encoding="utf-8"))
     problems: list[str] = []
-    sql_tables = set(schema.tables)
+    sql_tables = set(schema.tables) - set(models.INFRA_TABLES)
     declared = set(models.TABLES)
 
     for t in sorted(declared - sql_tables):
@@ -265,6 +272,14 @@ def check(schema_sql: str | None = None) -> list[str]:
     for t in sorted(memory_client.CHILD_TABLES):
         if t in schema.tables and "student_id" not in schema.tables[t]:
             problems.append(f"memory_client.CHILD_TABLES has '{t}', which has no student_id in schema.sql.")
+    for column, emulated in (("created_at", memory_client.CREATED_AT_TABLES),
+                             ("updated_at", memory_client.UPDATED_AT_TABLES)):
+        expected = {t for t, cols in schema.tables.items() if column in cols}
+        for t in sorted(expected - set(emulated)):
+            problems.append(f"Table '{t}' has {column} in schema.sql but memory_client.py does not fill it "
+                            "(demo mode would raise KeyError).")
+        for t in sorted(set(emulated) - expected):
+            problems.append(f"memory_client.py fills {column} for '{t}', which schema.sql does not define.")
     for t in sorted(sql_tables - {"users_profile", "student_id_counters"}):
         if "student_id" in schema.tables[t] and t not in memory_client.CHILD_TABLES:
             problems.append(f"Table '{t}' has student_id in schema.sql but is not in "
@@ -272,13 +287,24 @@ def check(schema_sql: str | None = None) -> list[str]:
     return problems
 
 
+def check_all() -> list[str]:
+    """Migration rules + schema.sql generated from them + schema/code consistency."""
+    from database import migrator
+
+    problems = [f"Migrations: {p}" for p in migrator.lint()]
+    if not migrator.schema_is_current():
+        problems.append("database/schema.sql is out of date with database/migrations: run "
+                        "python -m database.migrator build")
+    return problems + check()
+
+
 def report() -> str:
     """Human-readable result."""
     from database import models
 
     schema = parse_schema(SCHEMA.read_text(encoding="utf-8"))
-    problems = check()
-    lines = ["Schema Consistency Check: database/schema.sql vs database/models.py",
+    problems = check_all()
+    lines = ["Schema Consistency Check: database/migrations -> schema.sql vs database/models.py",
              f"Tables in schema.sql:  {', '.join(sorted(schema.tables))}",
              f"Required tables:       {', '.join(models.REQUIRED_TABLES)}",
              f"Feature tables:        {', '.join(f'{t} ({f})' for t, f in models.FEATURE_TABLES.items())}",
@@ -292,7 +318,7 @@ def report() -> str:
 def main() -> int:
     """CLI entry point: print the report; exit 1 on drift."""
     print(report())
-    return 1 if check() else 0
+    return 1 if check_all() else 0
 
 
 if __name__ == "__main__":

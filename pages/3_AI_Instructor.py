@@ -13,6 +13,8 @@ Conversation memory lives in st.session_state["chats"], one thread per
 import streamlit as st
 
 from components import ui
+from components.decision_journal_ui import recap_list
+from components.errors import render_ai_notice
 from components.session import db_guard, require_learner
 from database import models
 from services import ai_instructor
@@ -98,7 +100,18 @@ if active:
                 models.set_upload_stage(sid, active["id"], stage)
         step = dm.step(stage)
         st.caption(f"Step {stage + 1} of {dm.STEP_COUNT}: {step.title}. {step.goal}")
-    dataset_ctx = {"profile": profile, "stage": active["stage"]}
+        with db_guard():
+            decisions = models.get_decisions(sid, active["id"])
+        recaps = recap_list(decisions)
+        with st.expander(f"Decision Journal ({len(recaps)} decision{'s' if len(recaps) != 1 else ''})"):
+            if recaps:
+                st.markdown("\n".join(f"- {r}" for r in recaps))
+            else:
+                st.caption("No decisions recorded yet. Your mentor will refer back to them once you do.")
+            if st.button("Open Decision Journal", key="open_journal"):
+                st.session_state["ws_open_upload"] = active["id"]
+                st.switch_page("pages/7_Dataset_Workspace.py")
+    dataset_ctx = {"profile": profile, "stage": active["stage"], "decisions": decisions}
 
 # --- Conversation -------------------------------------------------------------
 AVATARS = {"assistant": ":material/school:", "user": ":material/person:"}
@@ -110,6 +123,31 @@ if not history:
 for msg in history:
     with st.chat_message(msg["role"], avatar=AVATARS[msg["role"]]):
         st.markdown(msg["content"])
+
+# AI fallback: the last reply came from local guidance; offer a retry without reloading.
+retry = False
+last = history[-1] if history else None
+if last and last.get("fallback") and len(history) >= 2 and history[-2]["role"] == "user":
+    if render_ai_notice(last["error"], key=f"retry_{chat_key}_{len(history)}"):
+        history.pop()  # drop the fallback reply; the learner's question stays
+        retry = True
+
+
+def respond(question_history: list[dict]) -> None:
+    """Stream a reply for the conversation and store it (marked when it is a fallback)."""
+    status: dict = {}
+    with st.chat_message("assistant", avatar=AVATARS["assistant"]):
+        reply = st.write_stream(ai_instructor.stream_reply(question_history, lesson, learner, completed,
+                                                           dataset_ctx, status=status))
+    message = {"role": "assistant", "content": reply if isinstance(reply, str) else "".join(map(str, reply))}
+    if status.get("error"):
+        message.update(fallback=True, error=status["error"].as_dict())
+    question_history.append(message)
+    st.rerun()
+
+
+if retry:
+    respond(history)
 
 pending = None
 quick = DATASET_PROMPTS if active else QUICK_PROMPTS
@@ -129,12 +167,8 @@ if prompt:
         with db_guard():
             models.set_upload_stage(sid, active["id"], active["stage"])
         st.session_state.pop(f"journey_{active['id']}", None)
-        dataset_ctx = {"profile": active["profile"], "stage": active["stage"]}
+        dataset_ctx = {"profile": active["profile"], "stage": active["stage"], "decisions": decisions}
     history.append({"role": "user", "content": prompt})
     with st.chat_message("user", avatar=AVATARS["user"]):
         st.markdown(prompt)
-    with st.chat_message("assistant", avatar=AVATARS["assistant"]):
-        reply = st.write_stream(ai_instructor.stream_reply(history, lesson, learner, completed, dataset_ctx))
-    history.append({"role": "assistant",
-                    "content": reply if isinstance(reply, str) else "".join(map(str, reply))})
-    st.rerun()
+    respond(history)

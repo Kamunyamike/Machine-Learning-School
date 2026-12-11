@@ -20,7 +20,7 @@ import streamlit as st
 
 from database import models
 from database.errors import describe
-from database.supabase_client import read_setting
+from services.runtime_config import debug_mode as _debug_mode
 
 log = logging.getLogger("ml_mentor_ai")
 LAST_ERROR_KEY = "last_db_error"
@@ -29,7 +29,7 @@ _diagnostics_page: Any = None  # set by app.py so error messages can link to it
 
 def debug_mode() -> bool:
     """True when DEBUG_MODE is enabled in st.secrets or the environment."""
-    return read_setting("DEBUG_MODE").lower() in ("true", "1", "yes", "on")
+    return _debug_mode()
 
 
 def register_diagnostics_page(page: Any) -> None:
@@ -78,3 +78,31 @@ def render_unexpected(exc: Exception) -> None:
         st.error("Something went wrong on this page. Please try again. If it keeps happening, "
                  f"share this with your instructor: `{type(exc).__name__}`.")
         st.caption("Set DEBUG_MODE = true in the app secrets to show the full stack trace.")
+
+
+def render_ai_notice(info: dict[str, Any], key: str, retry_label: str = "Retry with AI") -> bool:
+    """Explain an AI provider failure (provider, model, error, causes, what to do).
+
+    Returns True when the learner clicks the retry button.
+    """
+    st.session_state["last_ai_error"] = info
+    tag = ", ".join(x for x in (f"HTTP {info['status']}" if info.get("status") else "", info.get("code") or "")
+                    if x)
+    if info.get("retryable"):
+        wait = info.get("retry_after_s")
+        retry = f"Retry: likely to work{f' after about {int(round(wait))} s' if wait else ''}."
+    else:
+        retry = "Retry: will not help until the cause is fixed."
+    causes = "".join(f"\n- {c}" for c in info.get("causes", []))
+    with st.container(border=True):
+        st.markdown(
+            f"**AI temporarily unavailable: {info['title']}**  \n"
+            f"Provider: {info['provider']} &nbsp;/&nbsp; Model: `{info['model']}` &nbsp;/&nbsp; "
+            f"Error: `{info['exc_type']}`{f' ({tag})' if tag else ''}  \n"
+            f"Possible causes:{causes}\n\n"
+            f"**What to do:** {info['recommendation']}  \n{retry}")
+        if debug_mode():
+            st.caption(f"Request id: {info.get('request_id') or 'none'}. Provider message: "
+                       f"{info.get('message') or 'none'}. Rate-limit headers: {info.get('rate_limits') or 'none'}.")
+        clicked = st.button(retry_label, key=key)
+    return clicked

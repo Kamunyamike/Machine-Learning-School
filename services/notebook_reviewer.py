@@ -15,6 +15,7 @@ so it is consistent between AI and offline modes.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -230,6 +231,9 @@ def notebook_to_text(nb: ParsedNotebook, max_chars: int = MAX_PROMPT_CHARS) -> s
 # Review
 # ---------------------------------------------------------------------------
 
+REVIEW_MAX_TOKENS = 1200
+
+
 def review_notebook(nb: ParsedNotebook, analysis: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return a full feedback report. Never raises for AI/network problems.
 
@@ -244,9 +248,16 @@ def review_notebook(nb: ParsedNotebook, analysis: dict[str, Any] | None = None) 
         try:
             return _ai_review(client, nb, analysis, checks)
         except Exception as exc:
+            from services.ai_errors import describe_ai_error, estimate_tokens, log_ai_failure
+
+            info = describe_ai_error(exc, get_model())
+            log_ai_failure(info, "reviewer.grade", estimate_tokens(build_review_prompt(nb, analysis)),
+                           REVIEW_MAX_TOKENS)
             report = _offline_review(checks, analysis)
-            report["note"] = (f"The AI reviewer was unavailable ({type(exc).__name__}), "
-                              "so this report uses automated checks only.")
+            report["note"] = (f"The AI reviewer is temporarily unavailable ({info.title}: {info.provider} "
+                              f"{info.model}), so this report uses the static analysis and automated "
+                              f"checks only. {info.retry_text()}")
+            report["ai_error"] = info.as_dict()
             return report
     return _offline_review(checks, analysis)
 
@@ -262,15 +273,19 @@ def build_review_prompt(nb: ParsedNotebook, analysis: dict[str, Any]) -> str:
 
 def _ai_review(client, nb: ParsedNotebook, analysis: dict[str, Any],
                checks: dict[str, Any]) -> dict[str, Any]:
+    from services.ai_errors import log_ai_success
+
     prompt = build_review_prompt(nb, analysis)
+    started = time.perf_counter()
     resp = client.chat.completions.create(
         model=get_model(),
         messages=[{"role": "system", "content": REVIEWER_SYSTEM_PROMPT},
                   {"role": "user", "content": prompt}],
         temperature=0.2,
-        max_tokens=1200,
+        max_tokens=REVIEW_MAX_TOKENS,
         response_format={"type": "json_object"},
     )
+    log_ai_success("reviewer.grade", get_model(), getattr(resp, "usage", None), time.perf_counter() - started)
     data = json.loads(resp.choices[0].message.content or "{}")
     return normalise_report(data, checks, mode="ai", analysis=analysis)
 

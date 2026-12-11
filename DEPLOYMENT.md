@@ -23,13 +23,16 @@ This takes about 20 minutes. You need a GitHub account, a Supabase account (the 
 | `notebook_reviews` | Review score, full feedback JSON and links to stored files |
 | `generated_datasets` | Dataset Lab history with links to stored CSVs |
 | `uploaded_datasets` | Dataset Workspace uploads: profile (JSON), Dataset Journey step and file link |
+| `decision_journal` | Decision Journal: each learner decision with choice, reason, outcome and assessment |
+| `portfolio_projects` | Portfolio Builder: the learner's problem statement, findings, reflection and rubric self-assessment per project |
+| `stage_predictions` | Project Coach: what the learner predicted at each stage, the mentor's choice and the actual result |
+| `project_events` | Project Analytics: the first time each project reached each milestone (the completion funnel) |
+| `schema_migrations` | Which migrations the database has applied |
 | `student_id_counters` | One row per year; the database uses it to hand out sequential IDs |
 
 The script also creates the function `allocate_student_id()`, turns on Row Level Security, and creates the storage buckets in step 3. It is safe to run again.
 
-> **Upgrading from the first V1 release?** Just run the current `schema.sql` again. It adds the `uploaded_datasets` table and the `workspace` bucket and keeps existing data.
->
-> **Ran a pre-release draft of the schema?** Run the `drop table …` line from the comment at the top of `schema.sql` first, then the whole script.
+> **Upgrading an existing project?** Do not re-run `schema.sql`. Open **Settings, System Diagnostics** in the app: under **Migrations** it lists what is pending (for this release, `006 project_events`, plus `004` and `005` if you have not applied them yet) and shows the SQL. Paste it into the SQL Editor and click **Run**. Migrations only add; every learner, decision and file is kept. See [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
 ## 3. Create the storage buckets
 
@@ -68,6 +71,7 @@ OPENAI_API_KEY = "sk-..."
 SUPABASE_URL   = "https://abcdefghijklmnop.supabase.co"
 SUPABASE_KEY   = "sb_secret_..."
 # OPENAI_MODEL = "gpt-4o-mini"
+# ANALYTICS_PASSWORD = "choose-one"   # protects Settings, Project Analytics
 ```
 Then run the app with `streamlit run app.py`, or in VS Code use **Run and Debug → "Run ML Mentor AI (Streamlit)"**. Run the tests with `pytest`, or use VS Code's **Testing** panel.
 
@@ -107,8 +111,9 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 ## 7. Verification checklist
 
 - [ ] Before pushing: `python -m database.schema_consistency` prints "OK" and `pytest` passes.
-- [ ] After every code update: re-run `database/schema.sql` in Supabase (idempotent), so the live database matches the code.
-- [ ] **Settings, System Diagnostics** shows every check green: credentials, `SELECT 1`, write permission (RLS), all six tables, all four buckets and OpenAI. If any check is red, follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before testing anything else.
+- [ ] After every code update: open **System Diagnostics**; if **Migrations** shows anything pending, run the SQL it shows in Supabase.
+- [ ] The **AI health check** shows Completions "Working". This is the only check that proves the OpenAI account has credit.
+- [ ] **Settings, System Diagnostics** shows every check green: credentials, `SELECT 1`, write permission (RLS), all seven tables, all four buckets and OpenAI. If any check is red, follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before testing anything else.
 
 - [ ] The app opens on the onboarding page with **no** "Demo mode" notice, in the Dark Blue theme, with no emojis anywhere.
 - [ ] Onboarding: name → goal → experience → 12-question readiness check → results with a recommended path → Student ID `MLA-<year>-0001`.
@@ -119,7 +124,14 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 - [ ] **Dataset Lab:** generating a dataset shows learning objectives, adds a `generated_datasets` row, and adds a CSV under **Storage → datasets → MLA-…/**.
 - [ ] **Notebook Review:** uploading `assets/sample_notebook.ipynb` shows the Step 1 static analysis (12/12 workflow steps); **Get feedback** adds a `notebook_reviews` row and files in the `notebooks` and `reports` buckets.
 - [ ] **Dataset Workspace:** uploading a CSV or Excel file shows rows, columns, missing values and summary statistics. **Learn using this dataset** adds an `uploaded_datasets` row and a file under **Storage → workspace → MLA-…/**, and the AI Instructor opens with "Let's explore your dataset together." Clicking **Next step** moves the Dataset Journey and updates `journey_stage`.
-- [ ] **My Progress:** charts render and badges update.
+- [ ] **Decision Journal:** record a decision with a reason. A `decision_journal` row appears, showing what happened and the mentor's assessment. The AI Instructor's "Decision Journal" panel and its replies refer back to it, and the notebook and report downloads work.
+- [ ] **Decision Journal tabs:** each decision shows a reasoning score and tip; **Timeline** shows the chart; **Reasoning quality** shows averages.
+- [ ] **Release verification:** in **System Diagnostics**, click **Run release verification**. All five steps must pass: migrations applied, database health, Portfolio Builder data, notebook export and project ZIP export. It writes nothing to the database.
+- [ ] **Dataset Workspace:** after **Use a sample dataset**, the **project roadmap** shows a title, target, difficulty and estimated time; in the **Project Coach**, a prediction shows the comparison with the mentor and adds a `stage_predictions` row.
+- [ ] **Portfolio Builder:** the readiness checklist appears; **Save** adds a `portfolio_projects` row; **Build portfolio project** finishes with "Built: N code cells ran" and the repository zip, notebook and README download.
+- [ ] **Portfolio Builder, Rubric tab:** rating yourself saves `portfolio_projects.self_assessment` and shows the rubric. **Export** shows "Ready to publish: 9 of 9 checks pass" after building.
+- [ ] **Project Analytics** (Settings): after the walkthrough above, the funnel shows 1 project started and the milestones it reached. Set `ANALYTICS_PASSWORD` in the secrets before the pilot.
+- [ ] **My Progress:** charts render, the Reasoning growth dashboard answers its three questions, and badges update.
 - [ ] **Settings → Theme:** Light switches every page; **Focus mode** in the sidebar hides it and **Exit focus mode** brings it back.
 - [ ] **Settings → Reset Session** → "I have a Student ID" → your ID restores your progress.
 
@@ -143,15 +155,17 @@ Run **Settings, System Diagnostics** first. The full guide, with SQL verificatio
 | Symptom | Fix |
 |---|---|
 | **Demo mode** notice | `SUPABASE_URL`/`SUPABASE_KEY` missing or misspelled in secrets |
-| "Database connection failed" with `PGRST205` | A table is missing: re-run `schema.sql` (the error names the table) |
+| "Database connection failed" with `PGRST205` | A table is missing: apply the pending migrations shown in System Diagnostics (the error names the table) |
 | "Database connection failed" with `HTTP 401` / "Invalid API key" | Wrong `SUPABASE_KEY`, or a key from another project |
 | "Database connection failed" with `42501` / `HTTP 403` | Publishable or anon key used instead of the secret key |
 | "…(ConnectError / ProxyError)" | Project paused or wrong URL |
 | `permission denied for function allocate_student_id` | You used the anon key; switch to the secret/service_role key |
 | `Invalid JWT` with an `sb_secret_` key | Run `pip install -U supabase`; if it persists, use the legacy `service_role` key |
 | **Offline AI mode** notice | `OPENAI_API_KEY` missing or invalid |
-| `RateLimitError` / `insufficient_quota` | Add billing or raise limits on your OpenAI account |
+| "AI temporarily unavailable: Quota exhausted" (`insufficient_quota`) | Add credit or raise the monthly budget at platform.openai.com, Settings, Billing and Limits. Learners keep working with local guidance meanwhile |
+| "AI temporarily unavailable: Rate limit exceeded" | Requests or tokens per minute exceeded: wait and click **Retry**, or raise the usage tier for classes |
 | `ModuleNotFoundError` on Streamlit Cloud | `requirements.txt` must be next to `app.py` |
-| `relation "uploaded_datasets" does not exist`, or the Dataset Workspace says "not set up yet" | Re-run the current `schema.sql` (it is safe to re-run). `uploaded_datasets` is a deliberate, separate table from `generated_datasets` |
-| **Database setup required** page | A core table is missing: run `schema.sql`, then click **Check again** |
+| The Dataset Workspace, Decision Journal or Portfolio Builder says "not set up yet" | Apply the pending migrations shown in System Diagnostics (002, 003 or 004). The rest of the app keeps working meanwhile |
+| **Database setup required** page | New project: run `schema.sql`. Existing project: apply the pending migrations. Then click **Check again** |
+| Portfolio build says it ran without scikit-learn, or matplotlib is missing | Check that `requirements.txt` (with `matplotlib` and `scikit-learn`) is next to `app.py`, then reboot the app |
 | Excel or Parquet upload fails to read | Check that `openpyxl` and `pyarrow` are in `requirements.txt` |

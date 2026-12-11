@@ -17,6 +17,8 @@ this module is stateless.
 
 from __future__ import annotations
 
+import time
+
 from typing import Any, Iterator
 
 from services import curriculum_manager as cm
@@ -91,8 +93,12 @@ def build_system_prompt(lesson: dict[str, Any], learner: dict[str, Any] | None =
             later_lessons=", ".join(later[:4]) or "none (last lesson)",
             next_lesson=later[0] if later else "the next learning path",
         ),
-        dm.dataset_context(dataset["profile"], dataset.get("stage", 0), lesson) if dataset else "",
+        dm.dataset_context(dataset["profile"], dataset.get("stage", 0), lesson,
+                           dataset.get("decisions")) if dataset else "",
     ])
+
+
+MAX_REPLY_TOKENS = 900
 
 
 def build_messages(history: list[dict[str, str]], lesson: dict[str, Any],
@@ -103,7 +109,7 @@ def build_messages(history: list[dict[str, str]], lesson: dict[str, Any],
     messages = [{"role": "system",
                  "content": build_system_prompt(lesson, learner, completed_ids, dataset)}]
     for m in history[-MAX_HISTORY_MESSAGES:]:
-        if m.get("role") in ("user", "assistant") and m.get("content"):
+        if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("fallback"):
             messages.append({"role": m["role"], "content": m["content"]})
     return messages
 
@@ -113,7 +119,8 @@ def welcome_message(lesson: dict[str, Any], learner: dict[str, Any] | None = Non
                     dataset: dict[str, Any] | None = None) -> str:
     """Opening message that names the path, module and lesson and asks a first question."""
     if dataset:
-        return dm.welcome_message(dataset["profile"], dataset.get("stage", 0), lesson, learner)
+        return dm.welcome_message(dataset["profile"], dataset.get("stage", 0), lesson, learner,
+                                  dataset.get("decisions"))
     name = ((learner or {}).get("student_name") or "there").split()[0]
     ctx = lesson_context(lesson, completed_ids)
     resume = " You've completed this one, so let's revise it." if ctx["lesson_status"] == "completed" else ""
@@ -129,8 +136,18 @@ def welcome_message(lesson: dict[str, Any], learner: dict[str, Any] | None = Non
 def stream_reply(history: list[dict[str, str]], lesson: dict[str, Any],
                  learner: dict[str, Any] | None = None,
                  completed_ids: set[str] | None = None,
-                 dataset: dict[str, Any] | None = None) -> Iterator[str]:
-    """Yield the reply in chunks, suitable for ``st.write_stream``."""
+                 dataset: dict[str, Any] | None = None,
+                 status: dict[str, Any] | None = None) -> Iterator[str]:
+    """Yield the reply in chunks, suitable for ``st.write_stream``.
+
+    Never raises for provider problems: on failure it yields the fallback
+    mentor's local guidance and, when ``status`` is given, stores the
+    classified error in ``status["error"]`` (an AIErrorInfo) so the page can
+    offer a retry.
+    """
+    from services import fallback_mentor
+    from services.ai_errors import describe_ai_error, estimate_tokens, log_ai_failure, log_ai_success
+
     client = get_client()
     question = history[-1]["content"] if history else ""
     if client is None:
@@ -139,20 +156,29 @@ def stream_reply(history: list[dict[str, str]], lesson: dict[str, Any],
         else:
             yield offline_reply(question, lesson)
         return
+    model = get_model()
+    messages = build_messages(history, lesson, learner, completed_ids, dataset)
+    streamed = False
+    started = time.perf_counter()
     try:
         stream = client.chat.completions.create(
-            model=get_model(),
-            messages=build_messages(history, lesson, learner, completed_ids, dataset),
-            temperature=0.6,
-            max_tokens=900,
-            stream=True,
-        )
+            model=model, messages=messages, temperature=0.6, max_tokens=MAX_REPLY_TOKENS,
+            stream=True, stream_options={"include_usage": True})
+        usage = None
         for chunk in stream:
+            usage = getattr(chunk, "usage", None) or usage
             if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                streamed = True
                 yield chunk.choices[0].delta.content
-    except Exception as exc:  # network, quota, invalid key...
-        yield ("I couldn't reach the AI service just now "
-               f"(`{type(exc).__name__}`). Please try again in a moment.")
+        log_ai_success("instructor.chat", model, usage, time.perf_counter() - started)
+    except Exception as exc:  # quota, rate limit, network, invalid key...
+        info = describe_ai_error(exc, model)
+        log_ai_failure(info, "instructor.chat", estimate_tokens(messages), MAX_REPLY_TOKENS)
+        if status is not None:
+            status["error"] = info
+        if streamed:
+            yield "\n\n---\n\n_The response was interrupted._\n\n"
+        yield fallback_mentor.fallback_reply(question, lesson, info, dataset)
 
 
 _STOPWORDS = {"what", "when", "where", "which", "does", "with", "this", "that", "from",
@@ -173,10 +199,13 @@ def _match_lesson(question: str) -> dict[str, Any] | None:
     return best
 
 
-def offline_reply(question: str, lesson: dict[str, Any]) -> str:
-    """Curriculum-based fallback when no OpenAI key is configured (still lesson-aligned)."""
-    header = ("_Offline mode: no OpenAI API key is configured, so I'm teaching from the "
-              "built-in lesson._\n\n")
+def offline_reply(question: str, lesson: dict[str, Any], note: str | None = None) -> str:
+    """Curriculum-based fallback when no OpenAI key is configured (still lesson-aligned).
+
+    ``note`` replaces the default first line (used by the fallback mentor).
+    """
+    header = note if note is not None else ("_Offline mode: no OpenAI API key is configured, so "
+                                            "I'm teaching from the built-in lesson._\n\n")
     other = _match_lesson(question)
     redirect = ""
     if other and other["id"] != lesson["id"]:

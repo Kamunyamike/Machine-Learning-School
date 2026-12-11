@@ -16,106 +16,46 @@ message.
 Tables: users_profile, progress, notebook_reviews, generated_datasets, uploaded_datasets
 Buckets: notebooks, datasets, reports, workspace (all private)
 """
-
 from __future__ import annotations
 
-import functools
-import logging
 import re
-from datetime import datetime, timezone
-from typing import Any, Callable, TypeVar
+from typing import Any
 
-from database.errors import SCHEMA_FIX, ErrorInfo, describe
-from database.supabase_client import get_client, last_http_status, reset_last_http_status
+from database.core import (BUCKET_DATASETS, BUCKET_NOTEBOOKS, BUCKET_REPORTS, BUCKET_WORKSPACE,
+                           BUCKETS, FEATURE_TABLES, INFRA_TABLES, JOURNAL_TABLE, PORTFOLIO_FIELDS,
+                           PORTFOLIO_TABLE, PREDICTIONS_TABLE, EVENTS_TABLE, REQUIRED_TABLES, STUDENT_ID_RE, TABLES, UPLOAD_CONTENT_TYPES,
+                           UPLOADS_TABLE, DatabaseError, _db_call, _now, is_valid_student_id, safe_filename,
+                           set_unavailable_tables, storage_key, table_available)
+from database.supabase_client import get_client
+from database.analytics_store import get_backfill_sources, get_events, record_events
+from database.coach_store import (RUBRIC_LEVELS, add_prediction, get_predictions, save_self_assessment,
+                                  set_prediction_result)
+from database.workspace_store import (add_decision, get_decisions, get_portfolio, get_uploads,
+                                      save_portfolio, save_upload, set_decision_outcome, set_upload_stage,
+                                      update_decision_reason)
 
+# Names other modules use as models.<name>; the definitions live in core.py and workspace_store.py.
+__all__ = [
+    "BUCKET_DATASETS", "BUCKET_NOTEBOOKS", "BUCKET_REPORTS", "BUCKET_WORKSPACE", "BUCKETS", "FEATURE_TABLES",
+    "INFRA_TABLES", "JOURNAL_TABLE", "PORTFOLIO_FIELDS", "PORTFOLIO_TABLE", "REQUIRED_TABLES", "TABLES",
+    "UPLOAD_CONTENT_TYPES", "UPLOADS_TABLE", "STUDENT_ID_RE", "DatabaseError", "is_valid_student_id",
+    "safe_filename", "set_unavailable_tables", "storage_key", "table_available",
+    "add_decision", "get_decisions", "get_portfolio", "get_uploads", "save_portfolio", "save_upload",
+    "set_decision_outcome", "set_upload_stage", "update_decision_reason",
+    "PREDICTIONS_TABLE", "RUBRIC_LEVELS", "add_prediction", "get_predictions", "save_self_assessment",
+    "set_prediction_result",
+    "EVENTS_TABLE", "get_backfill_sources", "get_events", "record_events",
+    "LEVELS", "STATUSES", "PROFILE_FIELDS", "format_student_id", "normalize_student_id", "clean_display_name",
+    "get_profile", "create_profile", "update_profile", "delete_profile", "upsert_progress", "get_progress",
+    "save_review", "get_reviews", "save_dataset", "get_datasets", "download_file",
+]
 LEVELS = ["Beginner", "Intermediate", "Advanced"]
 STATUSES = ("in_progress", "completed")
-BUCKET_NOTEBOOKS = "notebooks"
-BUCKET_DATASETS = "datasets"
-BUCKET_REPORTS = "reports"
-BUCKET_WORKSPACE = "workspace"
-BUCKETS = (BUCKET_NOTEBOOKS, BUCKET_DATASETS, BUCKET_REPORTS, BUCKET_WORKSPACE)
-# Core tables: the app cannot run without them (checked at startup, components/schema_guard.py).
-REQUIRED_TABLES = ("student_id_counters", "users_profile", "progress", "notebook_reviews",
-                   "generated_datasets")
-# Feature tables added in later releases: when missing, only that feature is disabled.
-FEATURE_TABLES = {"uploaded_datasets": "Dataset Workspace"}
-TABLES = REQUIRED_TABLES + tuple(FEATURE_TABLES)
-UPLOADS_TABLE = "uploaded_datasets"
-UPLOAD_CONTENT_TYPES = {"csv": "text/csv; charset=utf-8", "parquet": "application/octet-stream",
-                        "excel": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
-
-STUDENT_ID_RE = re.compile(r"^MLA-(\d{4})-(\d{4,})$")
 _LOOSE_ID_RE = re.compile(r"^MLA-?(\d{4})-?(\d{1,7})$")
 NAME_RE = re.compile(r"^[^\W\d_](?:[^\W\d_]|[ '\-.])*$", re.UNICODE)
 PROFILE_FIELDS = ("student_name", "goal", "level", "learning_path", "recommended_path", "readiness")
 
-T = TypeVar("T")
-log = logging.getLogger("ml_mentor_ai.database")
 
-
-class DatabaseError(RuntimeError):
-    """A Supabase / storage call failed.
-
-    ``str(exc)`` is a short, learner-safe sentence. ``operation`` names the
-    models function that failed and ``info`` (database.errors.ErrorInfo) holds
-    the exception type, error code, HTTP status, server message, likely cause
-    and fix. The original exception is chained as ``__cause__``.
-    """
-
-    def __init__(self, message: str, operation: str = "", info: ErrorInfo | None = None) -> None:
-        super().__init__(message)
-        self.operation = operation
-        self.info = info
-
-
-def _db_call(fn: Callable[..., T]) -> Callable[..., T]:
-    @functools.wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> T:
-        """Run the wrapped call, converting backend errors to DatabaseError."""
-        reset_last_http_status()
-        try:
-            return fn(*args, **kwargs)
-        except (ValueError, TypeError, DatabaseError):  # bad input / programming errors: surface as-is
-            raise
-        except Exception as exc:  # network, PostgREST, storage...
-            info = describe(exc, last_http_status())
-            log.error("Database operation %s() failed: %s | cause: %s", fn.__name__, info.summary(),
-                      info.cause, exc_info=exc)
-            raise DatabaseError(f"Database operation {fn.__name__}() failed. {info.cause}",
-                                operation=f"{fn.__name__}()", info=info) from exc
-    return wrapper
-
-
-_unavailable_tables: set[str] = set()
-
-
-def set_unavailable_tables(names: Any) -> None:
-    """Record feature tables found missing in the live database (startup schema check)."""
-    _unavailable_tables.clear()
-    _unavailable_tables.update(n for n in names if n in FEATURE_TABLES)
-
-
-def table_available(name: str) -> bool:
-    """False when a feature table is known to be missing from the live database."""
-    return name not in _unavailable_tables
-
-
-def _feature_missing_error(operation: str, table: str) -> DatabaseError:
-    feature = FEATURE_TABLES[table]
-    info = ErrorInfo(exc_type="SchemaOutOfDate", message=f"Table public.{table} does not exist.",
-                     code="PGRST205", status="404", reason="Not Found", category="missing_table",
-                     cause=f"The {feature} needs table '{table}', which is not in the database yet.",
-                     fix=SCHEMA_FIX, missing=table)
-    return DatabaseError(f"The {feature} is not set up yet: table '{table}' is missing. "
-                         "Re-run database/schema.sql in Supabase.", operation=operation, info=info)
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-# ---------------------------------------------------------------------------
 # Student IDs, display names, storage keys
 # ---------------------------------------------------------------------------
 
@@ -133,11 +73,6 @@ def normalize_student_id(raw: str) -> str:
     return format_student_id(int(m.group(1)), int(m.group(2)))
 
 
-def is_valid_student_id(value: str) -> bool:
-    """True for canonical IDs such as ``MLA-2026-0001``."""
-    return bool(STUDENT_ID_RE.match(value or ""))
-
-
 def clean_display_name(name: str) -> str:
     """Validate a display name. Raises ValueError with a friendly message."""
     name = " ".join((name or "").split())
@@ -152,21 +87,6 @@ def clean_display_name(name: str) -> str:
     return name
 
 
-def safe_filename(filename: str) -> str:
-    """Make a user-supplied file name safe for storage keys."""
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", filename or "file").strip("._")
-    return cleaned[:120] or "file"
-
-
-def storage_key(student_id: str, filename: str) -> str:
-    """``MLA-2026-0001/20261209T101500123456Z_notebook.ipynb``."""
-    if not is_valid_student_id(student_id):
-        raise ValueError(f"Invalid student_id: {student_id!r}")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    return f"{student_id}/{stamp}_{safe_filename(filename)}"
-
-
-# ---------------------------------------------------------------------------
 # Profiles
 # ---------------------------------------------------------------------------
 
@@ -325,67 +245,6 @@ def get_datasets(student_id: str) -> list[dict[str, Any]]:
     res = (get_client().table("generated_datasets").select("*")
            .eq("student_id", student_id).order("created_at", desc=True).execute())
     return res.data
-
-
-# ---------------------------------------------------------------------------
-# Uploaded datasets: Dataset Workspace (+ Storage)
-# ---------------------------------------------------------------------------
-
-@_db_call
-def save_upload(student_id: str, filename: str, file_format: str, profile: dict[str, Any],
-                data: bytes | None = None) -> dict[str, Any]:
-    """Store a learner's own dataset in the 'workspace' bucket and record its profile."""
-    if file_format not in UPLOAD_CONTENT_TYPES:
-        raise ValueError(f"Unsupported format: {file_format}")
-    if not table_available(UPLOADS_TABLE):
-        raise _feature_missing_error("save_upload()", UPLOADS_TABLE)
-    client = get_client()
-    storage_path = None
-    if data is not None:
-        storage_path = storage_key(student_id, filename)
-        client.storage.from_(BUCKET_WORKSPACE).upload(
-            storage_path, data, {"content-type": UPLOAD_CONTENT_TYPES[file_format], "upsert": "true"})
-    row = {"student_id": student_id, "filename": filename, "file_format": file_format,
-           "rows": int(profile["rows"]), "columns": int(profile["columns"]), "profile": profile,
-           "journey_stage": 0, "storage_path": storage_path}
-    return client.table(UPLOADS_TABLE).insert(row).execute().data[0]
-
-
-@_db_call
-def get_uploads(student_id: str) -> list[dict[str, Any]]:
-    """A learner's uploaded datasets, most recently used first.
-
-    Returns [] when the uploaded_datasets table is missing (schema.sql not
-    re-run after upgrading), so Home and My Progress keep working.
-    """
-    if not table_available(UPLOADS_TABLE):
-        return []
-    try:
-        res = (get_client().table(UPLOADS_TABLE).select("*")
-               .eq("student_id", student_id).order("updated_at", desc=True).execute())
-    except Exception as exc:
-        info = describe(exc)
-        if info.category == "missing_table" and info.missing == UPLOADS_TABLE:
-            log.warning("Table %s is missing; the Dataset Workspace is disabled until schema.sql "
-                        "is re-run.", UPLOADS_TABLE)
-            _unavailable_tables.add(UPLOADS_TABLE)
-            return []
-        raise
-    return res.data
-
-
-@_db_call
-def set_upload_stage(student_id: str, upload_id: int, stage: int) -> dict[str, Any] | None:
-    """Save the learner's position (0-7) in the Dataset Journey for one upload."""
-    stage = int(stage)
-    if not 0 <= stage <= 7:
-        raise ValueError("Journey stage must be between 0 and 7.")
-    if not table_available(UPLOADS_TABLE):
-        raise _feature_missing_error("set_upload_stage()", UPLOADS_TABLE)
-    res = (get_client().table(UPLOADS_TABLE)
-           .update({"journey_stage": stage, "updated_at": _now()})
-           .eq("id", upload_id).eq("student_id", student_id).execute())
-    return res.data[0] if res.data else None
 
 
 # ---------------------------------------------------------------------------
