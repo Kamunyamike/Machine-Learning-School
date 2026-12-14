@@ -15,6 +15,7 @@ so a brand-new project can still be set up with a single paste.
 | 4 | `migration_004_portfolio_projects.sql` | `portfolio_projects` (Portfolio Builder) |
 | 5 | `migration_005_project_coach.sql` | `stage_predictions` (Project Coach), `portfolio_projects.self_assessment` (rubric) |
 | 6 | `migration_006_project_events.sql` | `project_events` (Project Completion Analytics) |
+| 7 | `migration_007_ai_usage.sql` | `ai_usage` (AI gateway cost tracking for `MONTHLY_AI_BUDGET`) |
 
 Each file:
 

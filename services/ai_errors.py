@@ -1,4 +1,8 @@
-"""Classify OpenAI failures into precise, actionable diagnostics, and log them.
+"""Classify AI provider failures into precise, actionable diagnostics, and log them.
+
+Used by the AI gateway (services/ai_gateway) for every provider that speaks the
+OpenAI protocol (OpenAI, OpenRouter, Gemini, a local model server). The details are
+for administrators and logs only; learners never see them.
 
 ``describe_ai_error(exc, model)`` returns an ``AIErrorInfo``: provider, model,
 exception type, HTTP status, OpenAI error code, a category, likely causes,
@@ -167,8 +171,8 @@ def _category(exc_type: str, status: str, code: str, message: str) -> str:
     return "unknown"
 
 
-def describe_ai_error(exc: BaseException, model: str) -> AIErrorInfo:
-    """Classify an exception raised by the OpenAI SDK (or the network under it)."""
+def describe_ai_error(exc: BaseException, model: str, provider: str = PROVIDER) -> AIErrorInfo:
+    """Classify an exception raised by an OpenAI-compatible SDK call (or the network under it)."""
     exc_type = type(exc).__name__
     status = str(getattr(exc, "status_code", "") or "")
     code = str(getattr(exc, "code", "") or "")
@@ -183,7 +187,7 @@ def describe_ai_error(exc: BaseException, model: str) -> AIErrorInfo:
     category = _category(exc_type, status, code, message)
     spec = CATEGORIES[category]
     return AIErrorInfo(
-        provider=PROVIDER, model=model, exc_type=exc_type, category=category, title=spec["title"],
+        provider=provider, model=model, exc_type=exc_type, category=category, title=spec["title"],
         message=message, status=status, code=code, causes=list(spec["causes"]),
         retryable=spec["retryable"], retry_after_s=_retry_after(headers) if spec["retryable"] else None,
         recommendation=spec["recommendation"], request_id=str(getattr(exc, "request_id", "") or ""),

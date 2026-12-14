@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import streamlit as st
 
-from components import schema_guard
+from components import ai_config_ui, schema_guard
 from components.errors import LAST_ERROR_KEY, debug_mode
 from components.ui import esc, page_header, section
 from database import diagnostics as dx
 from database import migrator
 from database import models
 from database import supabase_client as sc
-from services import openai_client
+from services.ai_gateway import gateway
 
 REPORT_KEY = "diag_report"
 RELEASE_KEY = "release_report"
@@ -57,16 +57,17 @@ def _summary_cards(report: dx.Report) -> None:
     supa = [c for c in report.group("Supabase") if c.name in ("Credentials", "Connection test (SELECT 1)")]
     supa_ok = all(c.status == dx.PASS for c in supa) if supa else None
     supa_fail = any(c.status == dx.FAIL for c in supa)
-    openai = report.group("OpenAI")
-    ai_failed = next((c for c in openai if c.status == dx.FAIL), None)
+    ai = report.group(dx.AI_GROUP)
+    ai_failed = next((c for c in ai if c.status == dx.FAIL), None)
+    state = gateway.mode()
     tables, buckets = report.group("Tables"), report.group("Storage")
     t_ok = sum(c.status == dx.PASS for c in tables)
     b_ok = sum(c.status == dx.PASS for c in buckets)
     cards = [
-        _status_card("OpenAI status", None if not openai else ai_failed is None,
-                     "Connected" if openai and ai_failed is None else "Failed",
-                     f"{openai_client.get_model()}"
-                     + (f", {ai_failed.name.lower()}: {ai_failed.detail.split(':')[0]}" if ai_failed else "")),
+        _status_card("AI mentor", None if state.reason else ai_failed is None,
+                     "Offline Mentor" if state.effective == "OFFLINE_ONLY" else state.effective,
+                     (f"Configured {state.configured}: {state.reason}" if state.reason else "Always available")
+                     + (f"; {ai_failed.name}: failing" if ai_failed else "")),
         _status_card("Supabase status", False if supa_fail else supa_ok,
                      "Connected" if supa_ok else ("Failed" if supa_fail else "Check warnings"),
                      sc.credential_status()["url_host"] or "no SUPABASE_URL"),
@@ -89,35 +90,6 @@ def _pending_migrations(report: dx.Report) -> None:
     st.caption("Copy this SQL into Supabase, SQL Editor, New query, and click Run. Each migration runs in a "
                "transaction, is idempotent, and keeps existing learner data. Then run diagnostics again.")
     st.code(migrator.pending_sql(applied), language="sql")
-
-
-def _ai_health(report: dx.Report) -> None:
-    """AI health check: provider, model, API reachable, model reachable (+ completion test)."""
-    checks = {c.name: c for c in report.group("OpenAI")}
-    if not checks:
-        return
-    section("AI health check")
-
-    def yes_no(name: str) -> tuple[bool | None, str, str]:
-        c = checks.get(name)
-        if c is None or c.status == dx.SKIP:
-            return None, "Not checked", c.detail if c else ""
-        return c.status == dx.PASS, "Yes" if c.status == dx.PASS else "No", c.detail.split(". ")[0]
-
-    completion = checks.get("Completion test")
-    comp_ok = None if completion is None or completion.status == dx.SKIP else completion.status == dx.PASS
-    comp_value = ("Not checked" if comp_ok is None else "Working" if comp_ok
-                  else completion.detail.split(":")[0])
-    cards = [
-        _status_card("Provider", checks["Provider and key"].status == dx.PASS, "OpenAI",
-                     checks["Provider and key"].detail.split("; ")[-1]),
-        _status_card("Model", True, openai_client.get_model(), "OPENAI_MODEL or default"),
-        _status_card("API reachable", *yes_no("API reachable")),
-        _status_card("Model reachable", *yes_no("Model reachable")),
-        _status_card("Completions", comp_ok, comp_value, "1-token test request"),
-    ]
-    for col, card in zip(st.columns(len(cards)), cards):
-        col.html(card)
 
 
 def _release_verification() -> None:
@@ -146,7 +118,7 @@ def _release_verification() -> None:
 def diagnostics_page() -> None:
     """Run and show the system health checks."""
     page_header("System Diagnostics",
-                "Checks secrets, the Supabase connection, schema, storage and OpenAI. "
+                "Checks secrets, the Supabase connection, schema, storage and the AI gateway. "
                 "No secret values are shown.", eyebrow="Settings")
 
     cred = sc.credential_status()
@@ -175,18 +147,13 @@ def diagnostics_page() -> None:
     _summary_cards(report)
 
     _release_verification()
-    _ai_health(report)
-    for group in ("Supabase", "Migrations", "Tables", "Storage", "OpenAI"):
-        section(group if group != "OpenAI" else "AI provider checks")
+    ai_config_ui.provider_health()
+    ai_config_ui.ai_configuration()
+    for group in ("Supabase", "Migrations", "Tables", "Storage", dx.AI_GROUP):
+        section(group if group != dx.AI_GROUP else "AI provider checks")
         st.html(_rows(report.group(group)))
         if group == "Migrations":
             _pending_migrations(report)
-
-    last_ai = st.session_state.get("last_ai_error")
-    if last_ai:
-        section("Last AI error in this session")
-        st.markdown("\n".join(f"- **{k.replace('_', ' ').capitalize()}:** {v}" for k, v in last_ai.items()
-                              if v not in (None, "", [], {})))
 
     last = st.session_state.get(LAST_ERROR_KEY)
     if last:

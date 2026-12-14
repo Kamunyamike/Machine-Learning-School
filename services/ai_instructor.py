@@ -17,13 +17,10 @@ this module is stateless.
 
 from __future__ import annotations
 
-import time
-
 from typing import Any, Iterator
 
 from services import curriculum_manager as cm
 from services import dataset_mentor as dm
-from services.openai_client import get_client, get_model
 from services.prompts import (
     INSTRUCTOR_SYSTEM_PROMPT,
     LEARNER_CONTEXT_TEMPLATE,
@@ -105,11 +102,15 @@ def build_messages(history: list[dict[str, str]], lesson: dict[str, Any],
                    learner: dict[str, Any] | None = None,
                    completed_ids: set[str] | None = None,
                    dataset: dict[str, Any] | None = None) -> list[dict[str, str]]:
-    """OpenAI chat messages: lesson-aware system prompt + the last turns of the conversation."""
+    """Chat messages: lesson-aware system prompt + the last turns of the conversation.
+
+    Replies written by the Offline Mentor are left out: they are templated guidance, and sending them
+    to a model would cost tokens without adding context.
+    """
     messages = [{"role": "system",
                  "content": build_system_prompt(lesson, learner, completed_ids, dataset)}]
     for m in history[-MAX_HISTORY_MESSAGES:]:
-        if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("fallback"):
+        if m.get("role") in ("user", "assistant") and m.get("content") and not (m.get("local") or m.get("fallback")):
             messages.append({"role": m["role"], "content": m["content"]})
     return messages
 
@@ -136,49 +137,23 @@ def welcome_message(lesson: dict[str, Any], learner: dict[str, Any] | None = Non
 def stream_reply(history: list[dict[str, str]], lesson: dict[str, Any],
                  learner: dict[str, Any] | None = None,
                  completed_ids: set[str] | None = None,
-                 dataset: dict[str, Any] | None = None,
-                 status: dict[str, Any] | None = None) -> Iterator[str]:
+                 dataset: dict[str, Any] | None = None, meta: dict | None = None) -> Iterator[str]:
     """Yield the reply in chunks, suitable for ``st.write_stream``.
 
-    Never raises for provider problems: on failure it yields the fallback
-    mentor's local guidance and, when ``status`` is given, stores the
-    classified error in ``status["error"]`` (an AIErrorInfo) so the page can
-    offer a retry.
-    """
-    from services import fallback_mentor
-    from services.ai_errors import describe_ai_error, estimate_tokens, log_ai_failure, log_ai_success
+    ``meta["local"]`` is set to True when the Offline Mentor wrote the reply.
 
-    client = get_client()
+    Goes through the AI gateway. In OFFLINE_ONLY mode (the pilot default), or when every
+    provider fails, the Offline Mentor answers from the lesson, the dataset profile and the
+    learner's decisions. Never raises and never shows a provider error.
+    """
+    from services.ai_gateway import GenerateRequest, gateway
+    from services.ai_gateway.offline_provider import mentor_reply
+
     question = history[-1]["content"] if history else ""
-    if client is None:
-        if dataset:
-            yield dm.offline_reply(question, dataset["profile"], dataset.get("stage", 0), lesson)
-        else:
-            yield offline_reply(question, lesson)
-        return
-    model = get_model()
-    messages = build_messages(history, lesson, learner, completed_ids, dataset)
-    streamed = False
-    started = time.perf_counter()
-    try:
-        stream = client.chat.completions.create(
-            model=model, messages=messages, temperature=0.6, max_tokens=MAX_REPLY_TOKENS,
-            stream=True, stream_options={"include_usage": True})
-        usage = None
-        for chunk in stream:
-            usage = getattr(chunk, "usage", None) or usage
-            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                streamed = True
-                yield chunk.choices[0].delta.content
-        log_ai_success("instructor.chat", model, usage, time.perf_counter() - started)
-    except Exception as exc:  # quota, rate limit, network, invalid key...
-        info = describe_ai_error(exc, model)
-        log_ai_failure(info, "instructor.chat", estimate_tokens(messages), MAX_REPLY_TOKENS)
-        if status is not None:
-            status["error"] = info
-        if streamed:
-            yield "\n\n---\n\n_The response was interrupted._\n\n"
-        yield fallback_mentor.fallback_reply(question, lesson, info, dataset)
+    request = GenerateRequest(
+        "instructor.chat", build_messages(history, lesson, learner, completed_ids, dataset),
+        offline=lambda: mentor_reply(question, lesson, dataset), max_tokens=MAX_REPLY_TOKENS, temperature=0.6)
+    yield from gateway.stream(request, meta)
 
 
 _STOPWORDS = {"what", "when", "where", "which", "does", "with", "this", "that", "from",
@@ -200,12 +175,11 @@ def _match_lesson(question: str) -> dict[str, Any] | None:
 
 
 def offline_reply(question: str, lesson: dict[str, Any], note: str | None = None) -> str:
-    """Curriculum-based fallback when no OpenAI key is configured (still lesson-aligned).
+    """The Offline Mentor's lesson-aligned answer (no AI provider needed).
 
-    ``note`` replaces the default first line (used by the fallback mentor).
+    ``note`` is placed before the lesson content.
     """
-    header = note if note is not None else ("_Offline mode: no OpenAI API key is configured, so "
-                                            "I'm teaching from the built-in lesson._\n\n")
+    header = note if note is not None else ""
     other = _match_lesson(question)
     redirect = ""
     if other and other["id"] != lesson["id"]:

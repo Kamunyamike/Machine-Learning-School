@@ -1,5 +1,43 @@
 # Release notes
 
+## Multi-provider AI gateway (offline-first pilot)
+
+Every AI request now goes through one gateway (`services/ai_gateway/`). Callers ask for an answer and never learn
+which provider gave it. No new pages, learner workflows or algorithms.
+
+**Pilot default: OFFLINE_ONLY.** No external AI calls and no AI costs, even when keys are set. External providers are
+used only after an administrator sets `AI_PROVIDER_MODE` (or chooses a mode in AI Configuration).
+
+* **Modes:** OFFLINE_ONLY (default), AUTO (OpenAI, OpenRouter, Gemini, local model, Offline Mentor), OPENAI_ONLY,
+  OPENROUTER_ONLY, GEMINI_ONLY, LOCAL_ONLY. An invalid value falls back to OFFLINE_ONLY.
+* **Failover:** quota, rate limit, outage, timeout, connection and configuration failures move to the next provider,
+  with provider, model, latency and error type logged. If every provider fails, the app runs OFFLINE_ONLY for 10
+  minutes and then retries on its own. A provider without a key or model is skipped; nothing crashes.
+* **Learners never see AI errors.** The "Offline AI mode" caption, API-key notices and Retry buttons are gone.
+  The Offline Mentor now uses the roadmap stage, the weakest reasoning habit and the most valuable rubric change, as
+  well as the lesson, dataset profile and Decision Journal.
+* **Cost protection:** estimated cost per call is stored in `ai_usage` (migration 007, no learner identifiers or
+  prompt text). `MONTHLY_AI_BUDGET`: warning at 80%, OFFLINE_ONLY at 100%.
+* **Diagnostics:** Provider Health (enabled, reachable, model, last success, average latency; green, yellow, red) and
+  an administrator-only AI Configuration section (mode, active provider, priority, provider health, cost status,
+  mode switch, Test providers). Ordinary diagnostics never contact a provider.
+
+**Decisions to review:**
+1. The mode switch in AI Configuration applies to this server process until restart. The `AI_PROVIDER_MODE`
+   secret is the permanent setting.
+2. V1 has no accounts, so AI Configuration is protected by `ADMIN_PASSWORD` (or `ANALYTICS_PASSWORD` if that is the
+   only one set). Without either, the section stays locked.
+3. The Project Coach, reflection scoring, rubric and Decision Journal coaching never called OpenAI, so they needed no
+   change. Journal coaching inside the AI Instructor goes through the gateway with the rest of the instructor.
+4. Costs are estimates from `AI_COST_PER_1K_TOKENS` (default 0.002 USD); set it for the model you use.
+5. Added beyond the brief: LOCAL_ONLY mode with `LOCAL_MODEL` (an OpenAI-compatible local server needs a model name).
+6. Only OpenAI keeps a default model (`gpt-4o-mini`, as before). OpenRouter and Gemini need their model secret.
+
+**Before deploying:** apply migration 007 in System Diagnostics and set `ADMIN_PASSWORD`. Without migration 007 the
+budget is tracked in memory only (reset on restart) and diagnostics list it as pending.
+
+---
+
 ## Setup messages follow the migration workflow
 
 Found on the deployed app: the "Project Coach is not set up yet" notice still said "Re-run database/schema.sql".

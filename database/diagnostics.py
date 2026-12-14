@@ -1,4 +1,4 @@
-"""System diagnostics: verify secrets, Supabase connectivity, schema, storage and OpenAI.
+"""System diagnostics: verify secrets, Supabase connectivity, schema, storage and the AI gateway.
 
 Used by Settings > System Diagnostics (components/diagnostics_page.py). Every
 check returns a ``Check``; nothing here prints or returns secret values.
@@ -11,8 +11,9 @@ Checks, in order:
                            write past RLS, and writes nothing
  5. Tables                 each table in models.TABLES exists
  6. Storage buckets        each bucket in models.BUCKETS exists and can be listed
- 7. AI health check       provider and key, model, API reachable, model reachable, and a
-                           1-token completion (the only check that detects quota/rate limits)
+ 7. AI providers          gateway mode (configured and effective), each provider's health from
+                           live traffic, the Offline Mentor, and the monthly budget. Nothing is
+                           sent to a provider unless an administrator runs a live test.
 """
 
 from __future__ import annotations
@@ -240,91 +241,93 @@ def check_buckets(client: Any) -> list[Check]:
 # AI health check (OpenAI)
 # ---------------------------------------------------------------------------
 
-AI_GROUP = "OpenAI"
-AI_CHECKS = ("Provider and key", "Model", "API reachable", "Model reachable", "Completion test")
+AI_GROUP = "AI providers"
 
 
-def _key_kind(key: str) -> str:
-    for prefix, kind in (("sk-proj-", "project key"), ("sk-svcacct-", "service account key"),
-                         ("sk-admin-", "admin key"), ("sk-", "user key")):
-        if key.startswith(prefix):
-            return kind
-    return "unrecognised format"
+def _provider_check(p: Any, mode_chain: tuple[str, ...], mode: str, test: bool) -> Check:
+    """One external provider: configured, used by the current mode, and (optionally) a live test."""
+    from services.ai_gateway.health_monitor import monitor
+    from services.ai_gateway.provider_base import GenerateRequest, ProviderError
+
+    name = p.name
+    if not p.enabled():
+        return Check(AI_GROUP, name, SKIP, f"Not configured (set {', '.join(p.missing_config())}).")
+    if p.key not in mode_chain and not test:
+        return Check(AI_GROUP, name, SKIP, f"Configured ({p.model()}), not used in {mode}: no calls are made.")
+    if test:
+        request = GenerateRequest("diagnostics.test", [{"role": "user", "content": "Reply with OK."}],
+                                  offline=lambda: "OK", max_tokens=5, temperature=0)
+        started = time.perf_counter()
+        try:
+            completion = p.complete(request)
+        except ProviderError as err:
+            ms = (time.perf_counter() - started) * 1000
+            monitor.record_failure(p.key, ms, err.info.category, err.info.summary(), err.info.retry_after_s)
+            return Check(AI_GROUP, name, FAIL, f"{p.model()}: {err.info.title} ({err.info.exc_type}"
+                         f"{', ' + err.info.code if err.info.code else ''}). The gateway skips it and fails over.",
+                         err.info.recommendation, int(ms))
+        ms = (time.perf_counter() - started) * 1000
+        monitor.record_success(p.key, ms)
+        return Check(AI_GROUP, name, PASS, f"{p.model()}: completion succeeded ({completion.usage.total} tokens).",
+                     ms=int(ms))
+    h = monitor.status(p.key, True, True)
+    avg = f", average {h['avg_latency_ms']} ms" if h["avg_latency_ms"] is not None else ""
+    if h["reachable"] is None:
+        return Check(AI_GROUP, name, SKIP, f"Configured ({p.model()}); no requests yet{avg}. Use Test providers "
+                     "in AI Configuration for a live check.")
+    if h["state"] == "red":
+        return Check(AI_GROUP, name, FAIL, f"{p.model()}: {h['last_error']}. Skipped for {h['cooldown_s']} s; "
+                     "requests fail over to the next provider.", "See AI Configuration for the cause.")
+    if h["state"] == "yellow":
+        return Check(AI_GROUP, name, WARN, f"{p.model()}: last call failed ({h['last_category']}); retried in "
+                     f"{h['cooldown_s']} s{avg}.")
+    return Check(AI_GROUP, name, PASS, f"{p.model()}: answering{avg}.")
 
 
-def _ai_fail(name: str, exc: BaseException, model: str) -> Check:
-    from services.ai_errors import describe_ai_error, log_ai_failure
+def check_ai(test_external: bool = False) -> list[Check]:
+    """AI gateway health: mode, each provider, the Offline Mentor and the budget.
 
-    info = describe_ai_error(exc, model)
-    log_ai_failure(info, f"diagnostics.{name}", 4)
-    tag = ", ".join(x for x in (f"HTTP {info.status}" if info.status else "", info.code) if x)
-    detail = (f"{info.title}: {info.exc_type}{f' ({tag})' if tag else ''}. {info.message} "
-              f"Possible causes: {'; '.join(info.causes)}.")
-    return Check(AI_GROUP, name, FAIL, detail, f"{info.recommendation} {info.retry_text()}")
-
-
-def check_ai() -> list[Check]:
-    """Provider, model, API reachable, model reachable, and a 1-token completion.
-
-    models.retrieve succeeds even when the quota is exhausted, so only the
-    completion test detects billing and rate-limit problems (it costs a
-    handful of tokens).
+    Without ``test_external`` nothing is sent to any provider (diagnostics never spend money);
+    provider status comes from live traffic. Administrators run live tests from AI Configuration.
     """
-    from services import openai_client
+    from services.ai_gateway import GenerateRequest, gateway
+    from services.ai_gateway import cost_tracker as ct
+    from services.ai_gateway import provider_factory as pf
 
-    model = openai_client.get_model()
-    key = openai_client.get_api_key()
-    if not key:
-        return ([Check(AI_GROUP, "Provider and key", FAIL, "Provider OpenAI. OPENAI_API_KEY is missing from "
-                       "st.secrets; the AI instructor uses local fallback guidance.",
-                       "Add OPENAI_API_KEY to the app secrets.")]
-                + [Check(AI_GROUP, "Model", PASS, f"{model} (configured).")]
-                + [Check(AI_GROUP, n, SKIP, "Skipped: no API key.") for n in AI_CHECKS[2:]])
-    out = [Check(AI_GROUP, "Provider and key", PASS, f"Provider OpenAI; key present ({_key_kind(key)})."),
-           Check(AI_GROUP, "Model", PASS, f"{model} "
-                 f"({'OPENAI_MODEL' if openai_client.get_model() != openai_client.DEFAULT_MODEL else 'default'}).")]
-    client = openai_client.get_client().with_options(timeout=20, max_retries=0)
-    try:
-        _, ms = _timed(lambda: client.models.list())
-        out.append(Check(AI_GROUP, "API reachable", PASS, "Authenticated request to the OpenAI API succeeded.",
-                         ms=ms))
-    except Exception as exc:
-        out.append(_ai_fail("API reachable", exc, model))
-        return out + [Check(AI_GROUP, n, SKIP, "Skipped: API not reachable.") for n in AI_CHECKS[3:]]
-    try:
-        _, ms = _timed(lambda: client.models.retrieve(model))
-        out.append(Check(AI_GROUP, "Model reachable", PASS, f"{model} is available to this key.", ms=ms))
-    except Exception as exc:
-        out.append(_ai_fail("Model reachable", exc, model))
-        return out + [Check(AI_GROUP, "Completion test", SKIP, "Skipped: model not available.")]
-    try:
-        raw, ms = _timed(lambda: client.chat.completions.with_raw_response.create(
-            model=model, messages=[{"role": "user", "content": "Reply with OK."}], max_tokens=1))
-        resp = raw.parse()
-        usage = getattr(resp, "usage", None)
-        remaining = raw.headers.get("x-ratelimit-remaining-requests")
-        limit = raw.headers.get("x-ratelimit-limit-requests")
-        rate = f" Requests left this minute: {remaining} of {limit}." if remaining and limit else ""
-        out.append(Check(AI_GROUP, "Completion test", PASS,
-                         f"Chat completion succeeded ({getattr(usage, 'total_tokens', '?')} tokens).{rate}",
-                         ms=ms))
-    except Exception as exc:
-        out.append(_ai_fail("Completion test", exc, model))
+    state = gateway.mode()
+    detail = f"Configured {state.configured} ({state.source}); effective {state.effective}."
+    out = [Check(AI_GROUP, "Provider mode", WARN if state.reason else PASS,
+                 detail + (f" Reason: {state.reason}." if state.reason else ""),
+                 "Learners are served by the Offline Mentor meanwhile; nothing is interrupted." if state.reason else "")]
+    chain = pf.MODES[state.effective]
+    for key in pf.PRIORITY[:-1]:
+        out.append(_provider_check(pf.provider(key), chain, state.effective, test_external))
+    started = time.perf_counter()
+    reply = pf.provider("offline").complete(GenerateRequest("diagnostics.offline", [], offline=lambda: "")).text
+    out.append(Check(AI_GROUP, "Offline Mentor", PASS if reply else FAIL,
+                     "Always available: answers from the lesson, dataset profile, journal, roadmap, rubric and "
+                     "reflection scores.", ms=int((time.perf_counter() - started) * 1000)))
+    cost = ct.tracker.status()
+    if cost["level"] == ct.NO_BUDGET:
+        out.append(Check(AI_GROUP, "Monthly budget", PASS if state.configured == pf.OFFLINE_ONLY else WARN,
+                         f"No MONTHLY_AI_BUDGET set; estimated spend this month {cost['spent']:.4f} USD.",
+                         "" if state.configured == pf.OFFLINE_ONLY else "Set MONTHLY_AI_BUDGET to cap external AI "
+                         "spending."))
+    else:
+        level = {ct.OK: PASS, ct.WARNING: WARN, ct.EXHAUSTED: FAIL}[cost["level"]]
+        out.append(Check(AI_GROUP, "Monthly budget", level, f"{cost['spent']:.4f} of {cost['budget']:.2f} USD "
+                         f"({cost['pct']:g}%) this month.",
+                         {WARN: "Over 80% of the budget: raise MONTHLY_AI_BUDGET or expect OFFLINE_ONLY soon.",
+                          FAIL: "Budget reached: running OFFLINE_ONLY until next month or a higher "
+                                "MONTHLY_AI_BUDGET."}.get(level, "")))
     return out
-
-
-def check_openai() -> Check:
-    """Overall OpenAI status: the first failing AI check, or a pass."""
-    checks = check_ai()
-    failed = next((c for c in checks if c.status == FAIL), None)
-    return failed or Check(AI_GROUP, "API", PASS, "Connected; " + checks[-1].detail)
 
 
 # ---------------------------------------------------------------------------
 # Run everything
 # ---------------------------------------------------------------------------
 
-def run_all(include_openai: bool = True) -> Report:
+def run_all(include_ai: bool = True) -> Report:
     """Run every check. Supabase checks are skipped when the credentials are unusable."""
     report = Report()
     cred = check_credentials()
@@ -356,7 +359,7 @@ def run_all(include_openai: bool = True) -> Report:
                 report.checks.append(Check("Supabase", "Write permission (RLS)", SKIP, "Skipped: not connected."))
                 report.checks += [Check("Tables", t, SKIP, "Skipped: not connected.") for t in models.TABLES]
                 report.checks += [Check("Storage", b, SKIP, "Skipped: not connected.") for b in models.BUCKETS]
-    if include_openai:
+    if include_ai:
         report.checks += check_ai()
     return report
 

@@ -2,8 +2,8 @@
 
 * Every test gets a fresh in-memory Supabase stand-in (``MemoryClient``), so
   the suite needs no network, no Supabase project and no secrets.
-* AI is forced offline so OpenAI is never called; individual tests inject fake
-  OpenAI clients where needed.
+* AI runs in the default OFFLINE_ONLY mode with no credentials, so no provider is ever
+  called; gateway tests inject scripted provider clients where needed.
 * ``tests/test_supabase.py`` also checks the *real* supabase-py SDK's HTTP
   requests through a mock transport, and has opt-in live tests.
 """
@@ -35,13 +35,49 @@ def memory_db():
     models.set_unavailable_tables([])
 
 
+AI_SETTINGS = ("AI_PROVIDER_MODE", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_MODEL",
+               "GEMINI_API_KEY", "GEMINI_MODEL", "LOCAL_MODEL_URL", "LOCAL_MODEL", "LOCAL_MODEL_API_KEY",
+               "MONTHLY_AI_BUDGET", "AI_COST_PER_1K_TOKENS", "ADMIN_PASSWORD", "ANALYTICS_PASSWORD")
+
+
 @pytest.fixture(autouse=True)
 def offline_ai(monkeypatch):
-    import services.ai_instructor as ai_instructor
-    import services.notebook_reviewer as notebook_reviewer
+    """Every test starts in the default mode (OFFLINE_ONLY) with no provider credentials and a fresh gateway."""
+    from services.ai_gateway import provider_factory as pf
+    from services.ai_gateway.cost_tracker import tracker
+    from services.ai_gateway.health_monitor import monitor
 
-    monkeypatch.setattr(notebook_reviewer, "get_client", lambda: None)
-    monkeypatch.setattr(ai_instructor, "get_client", lambda: None)
+    for name in AI_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    pf.set_override(None)
+    monitor.reset()
+    tracker.reset()
+    yield
+    pf.set_override(None)
+    monitor.reset()
+    tracker.reset()
+
+
+@pytest.fixture
+def use_provider(monkeypatch):
+    """Route the gateway to a fake client: use_provider(fake, key="openai", mode=None).
+
+    Sets the provider's key and model, replaces its SDK client, and selects ``mode``
+    (default: the provider's *_ONLY mode).
+    """
+    from services.ai_gateway import provider_factory as pf
+
+    def install(fake, key: str = "openai", mode: str | None = None):
+        p = pf.provider(key)
+        if p.key_setting:
+            monkeypatch.setenv(p.key_setting, f"test-key-{key}")
+        if p.base_url_setting:
+            monkeypatch.setenv(p.base_url_setting, "http://localhost:11434/v1")
+        monkeypatch.setenv(p.model_setting, f"{key}-test-model")
+        monkeypatch.setattr(p, "client", lambda: fake)
+        pf.set_override(mode or f"{key.upper()}_ONLY")
+        return p
+    return install
 
 
 @pytest.fixture

@@ -149,15 +149,14 @@ def test_offline_reply_is_specific_to_the_dataset(profile: dict, stage: int) -> 
     compile(code, "<offline>", "exec")
 
 
-def test_instructor_prompt_carries_dataset_context(monkeypatch, profile: dict) -> None:
+def test_instructor_prompt_carries_dataset_context(use_provider, profile: dict) -> None:
     calls = []
 
     def create(**kwargs):
         calls.append(kwargs)
         return iter([SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="ok"))])])
 
-    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    monkeypatch.setattr(ai_instructor, "get_client", lambda: fake)
+    use_provider(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     lesson = cm.get_lesson("ml-03-02")
     "".join(ai_instructor.stream_reply([{"role": "user", "content": "go"}], lesson, None, set(),
                                        {"profile": profile, "stage": 5}))

@@ -8,7 +8,6 @@ notebook_reviews.
 import streamlit as st
 
 from components import session
-from components.errors import render_ai_notice
 from components.session import db_guard, require_learner
 from components import ui
 from components.ui import fmt_date, render_review, render_static_analysis, service_notices
@@ -24,7 +23,7 @@ name = learner["student_name"]
 ui.page_header("Notebook Review",
                "Upload a Jupyter notebook for static analysis and instructor feedback against a "
                "six-part rubric.", eyebrow="Practice")
-service_notices(ai=True)
+service_notices()
 
 with st.expander("How is my notebook graded?"):
     st.markdown("\n".join(f"- **{nr.RUBRIC_LABELS[k]}** ({w}%)" for k, w in nr.RUBRIC_WEIGHTS.items()))
@@ -44,7 +43,7 @@ if uploaded is not None:
     analysis = sa.analyze_notebook(parsed)   # deterministic, instant, no AI
     ui.section("Step 1. Static analysis")
     st.caption("Computed instantly from your notebook's code and markdown (nothing is executed). "
-               "These facts are sent to the AI reviewer in Step 2.")
+               "Step 2 builds your feedback on them.")
     render_static_analysis(analysis)
 
     with st.expander("See what was extracted"):
@@ -62,8 +61,7 @@ if uploaded is not None:
                     st.text(f"[Cell {cell.index}] {out[:300]}")
 
     ui.section("Step 2. Instructor feedback")
-    retry = st.session_state.pop("review_retry", False)
-    if st.button("Get feedback", type="primary") or retry:
+    if st.button("Get feedback", type="primary"):
         with st.spinner("Reviewing your notebook"):
             report = nr.review_notebook(parsed, analysis)
             report_md = nr.report_markdown(uploaded.name, report, name, sid)
@@ -80,13 +78,6 @@ last = st.session_state.get("last_review")
 if last:
     review_id, fname, report, report_md = last
     ui.section(f"Feedback: {fname}")
-    if report.get("ai_error"):
-        if render_ai_notice(report["ai_error"], key=f"retry_review_{review_id}",
-                            retry_label="Retry AI review") and uploaded is not None:
-            st.session_state["review_retry"] = True
-            st.rerun()
-        if uploaded is None:
-            st.caption("Upload the notebook again to retry the AI review.")
     render_review(report, key=f"current_{review_id}")
     st.download_button("Download report (.md)", report_md.encode("utf-8"),
                        file_name=f"{fname.rsplit('.', 1)[0]}_review.md", mime="text/markdown")

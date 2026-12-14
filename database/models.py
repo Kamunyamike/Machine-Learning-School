@@ -23,11 +23,13 @@ from typing import Any
 
 from database.core import (BUCKET_DATASETS, BUCKET_NOTEBOOKS, BUCKET_REPORTS, BUCKET_WORKSPACE,
                            BUCKETS, FEATURE_TABLES, INFRA_TABLES, JOURNAL_TABLE, PORTFOLIO_FIELDS,
-                           PORTFOLIO_TABLE, PREDICTIONS_TABLE, EVENTS_TABLE, REQUIRED_TABLES, STUDENT_ID_RE, TABLES, UPLOAD_CONTENT_TYPES,
+                           PORTFOLIO_TABLE, PREDICTIONS_TABLE, EVENTS_TABLE, AI_USAGE_TABLE, REQUIRED_TABLES,
+                           STUDENT_ID_RE, TABLES, UPLOAD_CONTENT_TYPES,
                            UPLOADS_TABLE, DatabaseError, _db_call, _now, is_valid_student_id, migration_label,
                            safe_filename,
                            set_unavailable_tables, storage_key, table_available)
 from database.supabase_client import get_client
+from database.ai_usage_store import record_usage, spend_since
 from database.analytics_store import get_backfill_sources, get_events, record_events
 from database.coach_store import (RUBRIC_LEVELS, add_prediction, get_predictions, save_self_assessment,
                                   set_prediction_result)
@@ -46,6 +48,7 @@ __all__ = [
     "PREDICTIONS_TABLE", "RUBRIC_LEVELS", "add_prediction", "get_predictions", "save_self_assessment",
     "set_prediction_result",
     "EVENTS_TABLE", "get_backfill_sources", "get_events", "record_events",
+    "AI_USAGE_TABLE", "record_usage", "spend_since",
     "LEVELS", "STATUSES", "PROFILE_FIELDS", "format_student_id", "normalize_student_id", "clean_display_name",
     "get_profile", "create_profile", "update_profile", "delete_profile", "upsert_progress", "get_progress",
     "save_review", "get_reviews", "save_dataset", "get_datasets", "download_file",

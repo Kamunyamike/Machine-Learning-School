@@ -18,7 +18,6 @@ import streamlit as st
 from components import theme_manager as tm
 from database.supabase_client import credential_status, is_demo_mode
 from services.notebook_reviewer import RUBRIC_LABELS
-from services.openai_client import ai_available
 
 esc = html.escape
 
@@ -139,8 +138,9 @@ def fmt_date(ts: str | None, with_time: bool = False) -> str:
 # Notices & navigation helpers
 # ---------------------------------------------------------------------------
 
-def service_notices(ai: bool = False) -> None:
-    """Quiet notices when running without Supabase or OpenAI."""
+def service_notices() -> None:
+    """Quiet notices when Supabase is not configured. AI mode is never shown to learners: the
+    AI gateway answers in every mode (the Offline Mentor in OFFLINE_ONLY)."""
     if is_demo_mode():
         status = credential_status()
         if not status["url_set"] and not status["key_set"]:
@@ -154,9 +154,6 @@ def service_notices(ai: bool = False) -> None:
         if problems:
             st.warning("Supabase configuration problem: " + " ".join(problems)
                        + " Open Settings, System Diagnostics for details.")
-    if ai and not ai_available():
-        st.caption("Offline AI mode. No OPENAI_API_KEY is configured, so the instructor teaches "
-                   "from the built-in curriculum and reviews use static analysis only.")
 
 
 def open_lesson(lesson: dict[str, Any]) -> None:

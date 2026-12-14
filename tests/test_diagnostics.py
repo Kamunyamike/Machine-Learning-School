@@ -110,7 +110,7 @@ def _status(report: dx.Report, group: str, name: str) -> str:
 
 def test_healthy_project_passes_everything(project) -> None:
     project(healthy)
-    report = dx.run_all(include_openai=False)
+    report = dx.run_all(include_ai=False)
     assert report.ok, report.as_text()
     assert {c.status for c in report.checks} == {dx.PASS}
     assert {c.name for c in report.group("Tables")} == set(models.TABLES)
@@ -120,7 +120,7 @@ def test_healthy_project_passes_everything(project) -> None:
 
 def test_schema_not_run_names_every_missing_table(project) -> None:
     project(without(tables=set(models.TABLES), rpc=False))
-    report = dx.run_all(include_openai=False)
+    report = dx.run_all(include_ai=False)
     assert not report.ok
     assert _status(report, "Supabase", "Connection test (SELECT 1)") == dx.WARN
     missing = [c.name for c in report.group("Tables") if c.status == dx.FAIL]
@@ -137,7 +137,7 @@ def test_schema_not_run_names_every_missing_table(project) -> None:
 
 def test_database_without_migration_tracking(project) -> None:
     project(without(tables={"schema_migrations"}))
-    check = next(c for c in dx.run_all(include_openai=False).checks if c.group == "Migrations")
+    check = next(c for c in dx.run_all(include_ai=False).checks if c.group == "Migrations")
     assert check.status == dx.FAIL and "predates migrations" in check.detail
     assert "001 initial_schema" in check.detail
 
@@ -149,7 +149,7 @@ def test_pending_migrations_are_listed(project) -> None:
         return healthy(request)
 
     project(partly)
-    check = next(c for c in dx.run_all(include_openai=False).checks if c.group == "Migrations")
+    check = next(c for c in dx.run_all(include_ai=False).checks if c.group == "Migrations")
     total = len(migrator.discover())
     assert check.status == dx.FAIL and f"2 of {total} applied" in check.detail
     assert "003 decision_journal, 004 portfolio_projects, 005 project_coach, 006 project_events" in check.detail
@@ -157,13 +157,13 @@ def test_pending_migrations_are_listed(project) -> None:
 
 def test_old_schema_reports_only_the_new_table(project) -> None:
     project(without(tables={"uploaded_datasets"}, buckets={"workspace"}))
-    report = dx.run_all(include_openai=False)
+    report = dx.run_all(include_ai=False)
     assert [c.name for c in report.failures()] == ["uploaded_datasets", "workspace"]
 
 
 def test_invalid_key(project) -> None:
     project(invalid_key)
-    report = dx.run_all(include_openai=False)
+    report = dx.run_all(include_ai=False)
     conn = next(c for c in report.checks if c.name == "Connection test (SELECT 1)")
     assert conn.status == dx.FAIL and "rejected SUPABASE_KEY" in conn.detail
     assert all(c.status == dx.SKIP for c in report.group("Tables"))
@@ -171,13 +171,13 @@ def test_invalid_key(project) -> None:
 
 def test_rls_blocks_the_anon_key(project) -> None:
     project(rls_blocked)
-    check = next(c for c in dx.run_all(include_openai=False).checks if c.name == "Write permission (RLS)")
+    check = next(c for c in dx.run_all(include_ai=False).checks if c.name == "Write permission (RLS)")
     assert check.status == dx.FAIL and "publishable or anon key" in check.detail
 
 
 def test_unreachable_url(project) -> None:
     project(unreachable)
-    conn = next(c for c in dx.run_all(include_openai=False).checks if c.name == "Connection test (SELECT 1)")
+    conn = next(c for c in dx.run_all(include_ai=False).checks if c.name == "Connection test (SELECT 1)")
     assert conn.status == dx.FAIL and "ConnectError" in conn.detail and "paused" in conn.detail
 
 
@@ -185,7 +185,7 @@ def test_missing_credentials(monkeypatch) -> None:
     sc.set_client_override(None)
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_KEY", raising=False)
-    report = dx.run_all(include_openai=False)
+    report = dx.run_all(include_ai=False)
     assert report.checks[0].status == dx.FAIL and dx.CREDENTIALS_MISSING in report.checks[0].detail
     assert all(c.status == dx.SKIP for c in report.checks[1:])
 
@@ -291,13 +291,12 @@ def test_summary_format() -> None:
 # OpenAI and debug mode
 # ---------------------------------------------------------------------------
 
-def test_openai_check_without_key(monkeypatch) -> None:
-    from services import openai_client
-
-    monkeypatch.setattr(openai_client, "get_api_key", lambda: None)
+def test_ai_checks_in_the_default_offline_mode() -> None:
     checks = {c.name: c for c in dx.check_ai()}
-    assert checks["Provider and key"].status == dx.FAIL
-    assert checks["Completion test"].status == dx.SKIP
+    assert checks["Provider mode"].status == dx.PASS and "OFFLINE_ONLY (default)" in checks["Provider mode"].detail
+    for name in ("OpenAI", "OpenRouter", "Gemini", "Local model"):
+        assert checks[name].status == dx.SKIP
+    assert checks["Offline Mentor"].status == dx.PASS and checks["Monthly budget"].status == dx.PASS
 
 
 @pytest.mark.parametrize("value, expected", [("true", True), ("1", True), ("TRUE", True),
@@ -311,7 +310,7 @@ def test_debug_mode(monkeypatch, value: str, expected: bool) -> None:
 
 def test_report_text_contains_no_secrets(project) -> None:
     project(healthy, key="sb_secret_TOPSECRETVALUE")
-    text = dx.run_all(include_openai=False).as_text()
+    text = dx.run_all(include_ai=False).as_text()
     assert "TOPSECRETVALUE" not in text and "abcdefghijklmnop.supabase.co" in text
 
 

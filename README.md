@@ -57,10 +57,15 @@ All credentials come from `st.secrets` (`.streamlit/secrets.toml` locally, **App
 
 | Name | Required | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | For AI features | AI Instructor and notebook reviews |
 | `SUPABASE_URL` | For persistence | `https://<project-ref>.supabase.co` |
 | `SUPABASE_KEY` | For persistence | The **secret** (`sb_secret_…`) or legacy `service_role` key, used server-side only |
-| `OPENAI_MODEL` | No | Defaults to `gpt-4o-mini` |
+| `ADMIN_PASSWORD` | Recommended | Opens AI Configuration (Settings, System Diagnostics) |
+| `AI_PROVIDER_MODE` | No | `OFFLINE_ONLY` (default: no external AI calls), `AUTO`, `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY` |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | No | OpenAI (model default `gpt-4o-mini`); used only when the mode allows it |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | No | OpenRouter; both required |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | No | Gemini; both required |
+| `LOCAL_MODEL_URL`, `LOCAL_MODEL` | No | A local OpenAI-compatible server; both required |
+| `MONTHLY_AI_BUDGET`, `AI_COST_PER_1K_TOKENS` | No | Cost protection: warn at 80%, OFFLINE_ONLY at 100% |
 | `DEBUG_MODE` | No | `true` shows full stack traces in the app (developers only) |
 | `ANALYTICS_PASSWORD` | No | Protects Settings, Project Analytics. Recommended for the pilot |
 
@@ -79,7 +84,7 @@ ml_mentor_ai/
 ├── .gitignore
 ├── .streamlit/
 │   ├── config.toml                # Dark Blue base theme, 25 MB upload limit, minimal toolbar
-│   └── secrets.toml.example       # OPENAI_API_KEY, SUPABASE_URL, SUPABASE_KEY
+│   └── secrets.toml.example       # SUPABASE_URL, SUPABASE_KEY, ADMIN_PASSWORD, AI provider settings
 ├── .vscode/                       # Run/debug configs, pytest integration, recommended extensions
 ├── assets/
 │   ├── logo.svg
@@ -88,7 +93,7 @@ ml_mentor_ai/
 ├── curriculum/
 │   └── machine_learning.json      # All 5 paths: modules, lessons, exercises, outcomes, resources
 ├── database/
-│   ├── migrations/                # migration_001 ... migration_006: every schema change, in order
+│   ├── migrations/                # migration_001 ... migration_007: every schema change, in order
 │   ├── migrator.py                # Lint, list, pending, and build schema.sql from the migrations
 │   ├── schema.sql                 # GENERATED from migrations/: one paste sets up a new project
 │   ├── supabase_client.py         # Reads st.secrets, creates the client, demo-mode fallback
@@ -111,6 +116,7 @@ ml_mentor_ai/
 │   ├── project_coach_ui.py        # Project roadmap and Project Coach in the Dataset Workspace
 │   ├── rubric_ui.py               # Portfolio Builder: rubric tab with self-assessment
 │   ├── reasoning_dashboard.py     # My Progress: Reasoning Growth Dashboard
+│   ├── ai_config_ui.py            # Diagnostics: Provider Health and admin-only AI Configuration
 │   ├── tracking.py                # Records project milestones without interrupting the learner
 │   ├── errors.py                  # Error display, DEBUG_MODE, stack traces
 │   ├── schema_guard.py            # Startup schema validation against the live database
@@ -119,13 +125,19 @@ ml_mentor_ai/
 │   ├── curriculum_manager.py      # Lesson retrieval, goals, path/module/overall progress
 │   ├── readiness_assessment.py    # Placement questions → level + recommended path + reasons
 │   ├── prompts.py                 # All LLM prompt templates
-│   ├── openai_client.py           # OpenAI client from st.secrets
+│   ├── ai_gateway/                # The only route to an AI provider (see docs/ARCHITECTURE.md 4.7)
+│   │   ├── gateway.py             # generate() and stream(): failover, then the Offline Mentor
+│   │   ├── provider_factory.py    # Modes (default OFFLINE_ONLY) and provider order
+│   │   ├── provider_base.py       # Provider interface; OpenAI-compatible implementation
+│   │   ├── openai_provider.py, openrouter_provider.py, gemini_provider.py, local_provider.py
+│   │   ├── offline_provider.py    # Offline Mentor: dataset, journal, roadmap, rubric, reasoning, lesson
+│   │   ├── health_monitor.py      # Last success, latency, cooldowns, automatic offline and recovery
+│   │   └── cost_tracker.py        # MONTHLY_AI_BUDGET: warn at 80%, OFFLINE_ONLY at 100%
 │   ├── ai_instructor.py           # Lesson-aware Socratic tutor (streaming), dataset-aware when a dataset is active
 │   ├── dataset_profiler.py        # Read CSV/Excel/Parquet; column kinds, missing, stats, outliers, targets
 │   ├── dataset_mentor.py          # 8-step Dataset Journey, lesson-to-column bridge, offline guidance
 │   ├── home_feed.py               # Home: recent-activity feed and recommended next step
 │   ├── dataset_guidance.py        # Local engine: column explanations, prioritised cleaning plan
-│   ├── fallback_mentor.py         # Guidance from dataset/lesson when the AI provider fails
 │   ├── decision_journal.py        # Decision types, measured outcomes, assessment, mentor recall
 │   ├── decision_exports.py        # Code for each decision; project report (.md)
 │   ├── reflection_scoring.py      # Rubric for the quality of learner reasoning and outcome notes
@@ -141,7 +153,7 @@ ml_mentor_ai/
 │   ├── reasoning_analytics.py     # Reasoning growth: trend, weakest category, revisions, journal quality
 │   ├── release_check.py           # Release verification run from System Diagnostics
 │   ├── completion_analytics.py    # Milestones, completion funnel, drop-off, backfill (primary product KPI)
-│   ├── ai_errors.py               # Classifies OpenAI errors (quota vs rate limit...), safe logging
+│   ├── ai_errors.py               # Classifies provider errors (quota vs rate limit...), safe logging
 │   ├── runtime_config.py          # DEBUG_MODE and other runtime settings
 │   ├── dataset_generator.py       # Mess injection, generation, summaries, CSV bytes
 │   ├── domain_template.py         # DomainTemplate type
@@ -178,6 +190,7 @@ ml_mentor_ai/
 │   ├── test_decision_journal.py   # Options, outcomes, assessments, mentor recall, exports (notebook runs)
 │   ├── test_learning_loop.py      # Reflection scoring, timeline, reason revisions, portfolio storage
 │   ├── test_portfolio.py          # Notebook runner, executed notebook, readiness, README, repository zip
+│   ├── test_ai_gateway.py         # Offline-first default, failover, recovery, budget, learner safety
 │   ├── test_completion_analytics.py # Milestones, funnel, recorded once, never raises, backfill, paging
 │   ├── test_project_coach.py      # Roadmap, predict-then-compare, rubric, growth analytics, publish and release checks
 │   ├── test_migrations.py         # Migration lint, schema.sql is current, pending, optional real Postgres
@@ -215,7 +228,7 @@ Private buckets: `notebooks`, `datasets`, `reports`, `workspace`. Object keys st
 ## Testing
 
 ```bash
-pytest                       # about 450 tests, under 15 s, no network or secrets needed
+pytest                       # about 490 tests, under 15 s, no network or secrets needed
 python -m database.schema_consistency   # migrations vs code: tables, columns, functions, buckets
 python -m database.migrator check       # migration rules, and schema.sql matches the migrations
 ```

@@ -39,7 +39,7 @@ Table 'uploaded_datasets' does not exist in the database.
 | `42501`, "row-level security", "permission denied", `HTTP 403` | [6. RLS issue](#6-rls-issue) and [7. Wrong key type](#7-wrong-key-type) |
 | "Bucket not found" | [5. Missing storage buckets](#5-missing-storage-buckets) |
 | `ConnectError`, "Name or service not known", timeouts | [1. Incorrect SUPABASE_URL](#1-incorrect-supabase_url) |
-| "AI temporarily unavailable", `RateLimitError`, `insufficient_quota` | [8. AI provider errors](#8-ai-provider-errors-openai) |
+| AI answers seem generic, a provider is red in Provider health, `insufficient_quota` in the log | [8. AI providers and the AI gateway](#8-ai-providers-and-the-ai-gateway) |
 | "Supabase credentials missing." | [0. Secrets not loaded](#0-secrets-not-loaded) |
 
 > **An `APIError` means Supabase was reached and refused the request.** The URL is almost certainly right. The cause is the key, the schema, or permissions (sections 2 to 7). A `ConnectError` or timeout means the URL or the project itself (section 1).
@@ -86,7 +86,6 @@ The same check runs in `pytest` (`tests/test_schema_consistency.py`), so drift f
 **Verify:**
 1. Streamlit Cloud: **Manage app, Settings, Secrets**. The content must be TOML at the top level, exactly like this:
    ```toml
-   OPENAI_API_KEY = "sk-..."
    SUPABASE_URL = "https://abcdefghijklmnop.supabase.co"
    SUPABASE_KEY = "sb_secret_..."
    ```
@@ -246,27 +245,38 @@ select tablename, policyname from pg_policies where schemaname = 'public';   -- 
 
 ---
 
-## 8. AI provider errors (OpenAI)
+## 8. AI providers and the AI gateway
 
-When the AI provider fails, learners are not blocked:
-- **AI Instructor:** answers from the fallback mentor. With an active dataset, that means column explanations, a prioritised cleaning plan and the current Dataset Journey step. Without one, it teaches the lesson.
-- **Notebook Review:** grades with the static analysis.
-- **Dataset Workspace:** profiling, missing-value analysis, the column guide and the cleaning plan are all computed locally, so the Workspace never needs AI.
+Every AI request goes through the AI gateway (`services/ai_gateway`). Learners never see a provider name, an
+API error or a retry button: if a provider fails, the next one answers, and the Offline Mentor always answers last.
 
-A notice names the provider, model, error and likely causes, and has a **Retry** button that works without reloading the page.
+**Pilot policy: OFFLINE_ONLY.** The default mode makes no external AI calls and costs nothing, even when
+provider keys are present. The Offline Mentor answers from the lesson, the dataset profile (with the actual
+numbers, such as a column's missing share and the suggested fix), the Decision Journal, the project roadmap,
+the rubric and the learner's reasoning scores. Notebook reviews use the static analysis and rubric.
 
-**Verify:** run **Settings, System Diagnostics**. The **AI health check** shows Provider, Model, API reachable, Model reachable and Completions. The completion test sends a 1-token request. It is the only check that detects quota and rate-limit problems, because looking up a model works even with no credit.
+**Switching to a provider (after the pilot).** Set `AI_PROVIDER_MODE` in the app secrets (`AUTO`, `OPENAI_ONLY`,
+`OPENROUTER_ONLY`, `GEMINI_ONLY` or `LOCAL_ONLY`) with that provider's key and model. To try a mode without
+changing secrets, use **Mode for this server** in AI Configuration; it lasts until the app restarts.
 
-| Shown | Meaning | Fix | Retry helps? |
+**Verify:** **Settings, System Diagnostics** shows **Provider health** (enabled, reachable, model, last success,
+average latency; green, yellow or red) and, with the administrator password, **AI Configuration**. Normal
+diagnostics never contact a provider. **Test providers** sends a 5-token request to each enabled provider.
+
+| Shown in AI Configuration or Provider health | Meaning | What happens | Fix |
 |---|---|---|---|
-| **Quota exhausted** (`RateLimitError`, HTTP 429, `insufficient_quota`) | Credits used up, monthly budget reached, or billing not set up | platform.openai.com: **Settings, Billing** (add credit) and **Limits** (raise the budget). New credit can take a few minutes to apply | No, not until billing is fixed |
-| **Rate limit exceeded** (HTTP 429, `rate_limit_exceeded`) | Requests or tokens per minute exceeded, e.g. a whole class at once | Wait the shown seconds; for classes, raise the usage tier | Yes, after the wait. The SDK also retries once automatically |
-| **Invalid API key** (HTTP 401) | Key wrong, revoked or from another organisation | Create a new key and update `OPENAI_API_KEY` | No |
-| **Model not available** (HTTP 404) | `OPENAI_MODEL` misspelled or not enabled for the project | Use `gpt-4o-mini` or a model the project can use | No |
-| **Access denied** (HTTP 403) | Project model permissions or unsupported region | Check the project's model access | No |
-| **Request timed out / Provider unreachable / Provider error** | Network problem or a provider outage | Check status.openai.com, then retry | Yes |
+| Effective OFFLINE_ONLY: "no provider of AUTO is configured" | No key and model are set for the chosen mode | Offline Mentor answers | Set the provider's key and model |
+| Provider red, "quota_exhausted" | Credits used up or billing not set up | Provider skipped for 30 minutes, then retried | Add credit at the provider (for OpenAI: platform.openai.com, Billing and Limits) |
+| Provider red, "auth", "permission" or "model_not_found" | Wrong key, no access, or a misspelled model | Skipped for 30 minutes | Fix the key or model secret |
+| Provider yellow, "rate_limited" | Too many requests per minute | Skipped for the provider's retry-after time | Usually nothing; for classes, raise the usage tier |
+| Provider yellow, "timeout", "connection" or "server" | Network problem or outage | Skipped for 2 minutes | Check the provider's status page |
+| Effective OFFLINE_ONLY: "every external provider failed" | All providers in the mode failed in one request | Offline for 10 minutes, then providers are retried automatically | Look at each provider's last error |
+| Effective OFFLINE_ONLY: "monthly AI budget reached" | `MONTHLY_AI_BUDGET` is used up | Offline until next month | Raise `MONTHLY_AI_BUDGET`, or wait |
+| Cost status warning (80%) | The budget is nearly used up | Nothing yet | Raise the budget or expect OFFLINE_ONLY soon |
 
-With `DEBUG_MODE = true`, each AI failure is logged with the exception type, model, HTTP status and code, request id, rate-limit headers, estimated prompt tokens, `max_tokens`, and the provider's message (API keys redacted). Successful calls log their exact token usage and latency.
+Every failure is logged with provider, model, latency and error type. With `DEBUG_MODE = true` the log also has
+the HTTP status, error code and the provider's message, with API keys redacted. Estimated costs are stored in the
+`ai_usage` table (migration 007), without learner identifiers or prompt text.
 
 ## 9. Portfolio Builder
 

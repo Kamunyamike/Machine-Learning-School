@@ -191,16 +191,16 @@ def _missing_table(profile: dict[str, Any]) -> str:
 
 def offline_reply(question: str, profile: dict[str, Any], stage: int,
                   lesson: dict[str, Any] | None, note: str | None = None) -> str:
-    """Deterministic, dataset-specific guidance for each journey step (no API key needed).
+    """Deterministic, dataset-specific guidance for each journey step (the Offline Mentor).
 
-    ``note`` replaces the default first line (used by the fallback mentor).
+    ``note`` is placed before the step guidance (the coaching, journal and cleaning sections).
     """
     s = step(stage)
     load = dp.load_code(profile["name"])
     nums = dp.columns_of_kind(profile, "numeric")
     cats = dp.columns_of_kind(profile, "categorical", "boolean")
     target = profile["target_candidates"][0] if profile["target_candidates"] else None
-    default_note = "_Offline mode: guidance generated from your dataset profile._\n\n"
+    default_note = ""
     header = ((note if note is not None else default_note)
               + f"### Step {stage + 1} of {STEP_COUNT}: {s.title}\n{s.goal}\n\n")
     if s.key == "columns":

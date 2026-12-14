@@ -28,7 +28,7 @@ REQUIRED_TABLES = ("student_id_counters", "users_profile", "progress", "notebook
 # Feature tables added in later migrations: when missing, only that feature is disabled.
 FEATURE_TABLES = {"uploaded_datasets": "Dataset Workspace", "decision_journal": "Decision Journal",
                   "portfolio_projects": "Portfolio Builder", "stage_predictions": "Project Coach",
-                  "project_events": "Project Analytics"}
+                  "project_events": "Project Analytics", "ai_usage": "AI cost tracking"}
 TABLES = REQUIRED_TABLES + tuple(FEATURE_TABLES)
 # Infrastructure tables the app never reads or writes directly (database/migrator.py does).
 INFRA_TABLES = ("schema_migrations",)
@@ -37,6 +37,7 @@ JOURNAL_TABLE = "decision_journal"
 PORTFOLIO_TABLE = "portfolio_projects"
 PREDICTIONS_TABLE = "stage_predictions"
 EVENTS_TABLE = "project_events"
+AI_USAGE_TABLE = "ai_usage"
 PORTFOLIO_FIELDS = ("title", "problem_statement", "audience", "key_findings", "limitations", "next_steps",
                     "what_i_learned")
 UPLOAD_CONTENT_TYPES = {"csv": "text/csv; charset=utf-8", "parquet": "application/octet-stream",

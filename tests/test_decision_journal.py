@@ -16,10 +16,8 @@ from services import dataset_profiler as dp
 from services import decision_exports as dx
 from services import notebook_builder as nbb
 from services import decision_journal as dj
-from services import fallback_mentor
 from services import home_feed as hf
 from services import progress_tracker as pt
-from services.ai_errors import AIErrorInfo
 
 
 @pytest.fixture(scope="module")
@@ -160,15 +158,16 @@ def test_welcome_recalls_the_latest_decision(wash) -> None:
     assert "Your Decision Journal has 1 decision. Earlier you decided to use `child_diarrhoea_2wks`" in msg
 
 
-def test_fallback_mentor_recalls_decisions(wash) -> None:
+def test_offline_mentor_recalls_decisions(wash) -> None:
+    from services.ai_gateway.offline_provider import mentor_reply
+
     df, p, _ = wash
     D: list = []
     _entry(D, "encoding", "water_source", "One-hot encoding", df, p)
-    info = AIErrorInfo(provider="OpenAI", model="gpt-4o-mini", exc_type="RateLimitError",
-                       category="rate_limited", title="Rate limit exceeded", retryable=True)
-    reply = fallback_mentor.fallback_reply("Was my choice for water_source right?", cm.get_lesson("ml-03-02"),
-                                           info, {"profile": p, "stage": 5, "decisions": D})
+    reply = mentor_reply("Was my choice for water_source right?", cm.get_lesson("ml-03-02"),
+                         {"profile": p, "stage": 5, "decisions": D})
     assert "### Your decisions so far" in reply and "Earlier you decided to use One-hot encoding" in reply
+    assert "### Your project coach" in reply and "unavailable" not in reply
 
 
 # ---------------------------------------------------------------------------

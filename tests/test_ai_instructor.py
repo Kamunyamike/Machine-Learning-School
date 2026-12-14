@@ -64,7 +64,7 @@ def test_offline_reply_stays_on_the_current_lesson():
     assert "I DO" in reply and "WE DO" in reply and "YOU DO" in reply
 
 
-def test_openai_receives_lesson_context(monkeypatch):
+def test_openai_receives_lesson_context(use_provider):
     calls = []
 
     def create(**kwargs):
@@ -72,8 +72,7 @@ def test_openai_receives_lesson_context(monkeypatch):
         chunk = SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Hello"))])
         return iter([chunk])
 
-    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    monkeypatch.setattr(ai_instructor, "get_client", lambda: fake)
+    use_provider(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     lesson = cm.get_lesson("ml-10-01")
     out = "".join(ai_instructor.stream_reply([{"role": "user", "content": "hi"}], lesson, LEARNER))
     assert out == "Hello"
@@ -81,16 +80,13 @@ def test_openai_receives_lesson_context(monkeypatch):
     assert "Logistic Regression for Classification" in system and calls[0]["stream"] is True
 
 
-def test_openai_failure_is_friendly(monkeypatch):
+def test_provider_failure_is_invisible_to_the_learner(use_provider):
     def create(**_):
         raise TimeoutError("slow")
 
-    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    monkeypatch.setattr(ai_instructor, "get_client", lambda: fake)
-    status: dict = {}
+    use_provider(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     lesson = cm.get_lesson("ml-01-01")
-    out = "".join(ai_instructor.stream_reply([{"role": "user", "content": "hi"}], lesson, LEARNER,
-                                             status=status))
-    assert "temporarily unavailable (Request timed out: OpenAI" in out   # notice, not an error
+    out = "".join(ai_instructor.stream_reply([{"role": "user", "content": "hi"}], lesson, LEARNER))
     assert lesson["title"] in out and "WE DO" in out                      # the lesson is still taught
-    assert status["error"].category == "timeout" and status["error"].retryable
+    for word in ("unavailable", "OpenAI", "timed out", "Timeout", "error", "API"):
+        assert word not in out                                            # no provider or error wording

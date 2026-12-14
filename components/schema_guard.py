@@ -66,6 +66,7 @@ FEATURE_EFFECTS = {
     "portfolio_projects": "Portfolio text and rubric ratings cannot be saved until it exists.",
     "stage_predictions": "Predictions cannot be saved until it exists; the rest of the Dataset Workspace works.",
     "project_events": "Project milestones are not being recorded, so the completion funnel stays empty.",
+    "ai_usage": "AI costs are tracked only until the server restarts, so the monthly budget is approximate.",
 }
 
 

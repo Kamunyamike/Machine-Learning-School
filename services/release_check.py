@@ -82,7 +82,7 @@ def run(include_database: bool = True) -> list[dx.Check]:
         client = sc.get_client()
         m = dx.check_migrations(client)
         checks.append(dx.Check(GROUP, "1. Migrations applied", m.status, m.detail, m.fix))
-        report = dx.run_all(include_openai=False)
+        report = dx.run_all(include_ai=False)
         fails = report.failures()
         checks.append(dx.Check(GROUP, "2. Database health", dx.PASS if report.ok else dx.FAIL,
                                "All database checks pass." if report.ok else

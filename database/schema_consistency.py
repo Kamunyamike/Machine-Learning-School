@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "database" / "schema.sql"
 CODE_FILES = [ROOT / "database" / "models.py", ROOT / "database" / "workspace_store.py",
               ROOT / "database" / "coach_store.py", ROOT / "database" / "analytics_store.py",
+              ROOT / "database" / "ai_usage_store.py",
               ROOT / "database" / "diagnostics.py"]
 FILTER_METHODS = {"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is_", "in_", "order"}
 WRITE_METHODS = {"insert", "upsert", "update"}

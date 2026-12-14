@@ -15,7 +15,7 @@ so it is consistent between AI and offline modes.
 from __future__ import annotations
 
 import json
-import time
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,8 +23,9 @@ import nbformat
 
 from services import curriculum_manager as cm
 from services import static_analysis as sa
-from services.openai_client import get_client, get_model
 from services.prompts import REVIEWER_SYSTEM_PROMPT, REVIEWER_USER_TEMPLATE
+
+log = logging.getLogger("ml_mentor_ai.reviewer")
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_PROMPT_CHARS = 14_000
@@ -238,28 +239,30 @@ def review_notebook(nb: ParsedNotebook, analysis: dict[str, Any] | None = None) 
     """Return a full feedback report. Never raises for AI/network problems.
 
     Step 1 (always, deterministic): static analysis of structure and ML workflow.
-    Step 2: the analysis JSON + notebook text go to OpenAI for qualitative grading.
-            Without a key (or on failure) a rule-based rubric is used instead.
+    Step 2: the AI gateway grades the analysis JSON and notebook text. In OFFLINE_ONLY mode,
+            or when every provider fails, the rule-based rubric is used instead, with no error
+            shown to the learner.
     """
+    from services.ai_gateway import GenerateRequest, gateway
+
     analysis = analysis or sa.analyze_notebook(nb)
     checks = sa.flags(analysis)
-    client = get_client()
-    if client is not None:
-        try:
-            return _ai_review(client, nb, analysis, checks)
-        except Exception as exc:
-            from services.ai_errors import describe_ai_error, estimate_tokens, log_ai_failure
-
-            info = describe_ai_error(exc, get_model())
-            log_ai_failure(info, "reviewer.grade", estimate_tokens(build_review_prompt(nb, analysis)),
-                           REVIEW_MAX_TOKENS)
-            report = _offline_review(checks, analysis)
-            report["note"] = (f"The AI reviewer is temporarily unavailable ({info.title}: {info.provider} "
-                              f"{info.model}), so this report uses the static analysis and automated "
-                              f"checks only. {info.retry_text()}")
-            report["ai_error"] = info.as_dict()
-            return report
-    return _offline_review(checks, analysis)
+    request = GenerateRequest(
+        "reviewer.grade",
+        [{"role": "system", "content": REVIEWER_SYSTEM_PROMPT},
+         {"role": "user", "content": build_review_prompt(nb, analysis)}],
+        offline=lambda: "", max_tokens=REVIEW_MAX_TOKENS, temperature=0.2, json_mode=True)
+    response = gateway.generate(request)
+    if response.offline:
+        return _offline_review(checks, analysis)
+    try:
+        data = json.loads(response.text or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except ValueError:  # an answer that is not valid JSON: use the rule-based review
+        log.warning("Notebook review from %s was not valid JSON; using the rule-based review.", response.provider)
+        return _offline_review(checks, analysis)
+    return normalise_report(data, checks, mode="ai", analysis=analysis)
 
 
 def build_review_prompt(nb: ParsedNotebook, analysis: dict[str, Any]) -> str:
@@ -269,25 +272,6 @@ def build_review_prompt(nb: ParsedNotebook, analysis: dict[str, Any]) -> str:
         notebook_text=notebook_to_text(nb),
         lesson_titles="\n".join(f"- {t}" for t in cm.lesson_titles()),
     )
-
-
-def _ai_review(client, nb: ParsedNotebook, analysis: dict[str, Any],
-               checks: dict[str, Any]) -> dict[str, Any]:
-    from services.ai_errors import log_ai_success
-
-    prompt = build_review_prompt(nb, analysis)
-    started = time.perf_counter()
-    resp = client.chat.completions.create(
-        model=get_model(),
-        messages=[{"role": "system", "content": REVIEWER_SYSTEM_PROMPT},
-                  {"role": "user", "content": prompt}],
-        temperature=0.2,
-        max_tokens=REVIEW_MAX_TOKENS,
-        response_format={"type": "json_object"},
-    )
-    log_ai_success("reviewer.grade", get_model(), getattr(resp, "usage", None), time.perf_counter() - started)
-    data = json.loads(resp.choices[0].message.content or "{}")
-    return normalise_report(data, checks, mode="ai", analysis=analysis)
 
 
 def normalise_report(data: dict[str, Any], checks: dict[str, Any], mode: str,
@@ -381,8 +365,8 @@ def _offline_review(checks: dict[str, Any], analysis: dict[str, Any] | None = No
         weaknesses.append("Very little markdown. Explain *why* you do each step, not just *what*.")
     data = {
         "rubric": heuristic_rubric(checks),
-        "summary": ("This report is based on automated checks of your notebook's structure and "
-                    "code. Add an OpenAI API key for detailed, line-by-line instructor feedback."),
+        "summary": ("This report is based on automated checks of your notebook's structure, code and "
+                    "machine learning workflow, scored against the review rubric."),
         "strengths": strengths[:5] or ["You submitted a notebook. That's the first step!"],
         "weaknesses": weaknesses[:5] or ["Great coverage! Ask the AI Instructor to challenge you with a harder dataset."],
         "recommended_topics": [],

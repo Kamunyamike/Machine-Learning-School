@@ -30,7 +30,7 @@ flowchart LR
         SS[["st.session_state<br/>student_id · student_name · goal · level<br/>learning_path · chats · active_dataset<br/>theme · focus_mode"]]
         THM["components/theme_manager.py<br/>Dark Blue / Light · Focus Mode"]
         PAGES["pages/1-7 + Settings"]
-        SVC["services/<br/>ai_instructor · dataset_mentor · dataset_profiler<br/>notebook_reviewer · static_analysis<br/>dataset_generator · templates_* · domains_*<br/>readiness_assessment · progress_tracker · progress_charts<br/>home_feed · curriculum_manager · prompts · openai_client"]
+        SVC["services/<br/>ai_instructor · dataset_mentor · dataset_profiler<br/>notebook_reviewer · static_analysis<br/>dataset_generator · templates_* · domains_*<br/>readiness_assessment · progress_tracker · progress_charts<br/>home_feed · curriculum_manager · prompts · ai_gateway/"]
         DBL["database/<br/>models.py (all data access)<br/>supabase_client.py (connection)"]
         CUR[["curriculum/machine_learning.json<br/>(all 5 paths)"]]
     end
@@ -41,7 +41,7 @@ flowchart LR
     end
 
     OAI(["OpenAI API"])
-    SEC{{"st.secrets<br/>OPENAI_API_KEY<br/>SUPABASE_URL · SUPABASE_KEY"}}
+    SEC{{"st.secrets<br/>SUPABASE_URL · SUPABASE_KEY<br/>AI_PROVIDER_MODE · provider keys"}}
 
     U <-->|HTTPS / websocket| APP
     APP --> ONB --> SS
@@ -203,7 +203,7 @@ flowchart TB
         DG[dataset_generator]
         DD[domains_development]
         PR[prompts]
-        OC[openai_client]
+        OC[ai_gateway]
     end
     subgraph Database
         M[models]
@@ -432,14 +432,43 @@ The product is a machine learning project coach. The flagship flow is: upload da
 * **Startup schema validation** (`components/schema_guard.py`, cached 60 s per project):
   - **Required tables** (`models.REQUIRED_TABLES`): if one is missing, the app shows a "Database setup required" page instead of failing at runtime.
   - **Feature tables** (`models.FEATURE_TABLES`: `uploaded_datasets` for the Dataset Workspace, `decision_journal` for the Decision Journal): if one is missing, only its feature is disabled. Reads return `[]`, and saving raises a clear `DatabaseError`.
-* **AI resilience:**
-  - `services/ai_errors.py` classifies OpenAI failures by provider, model, status and code. It distinguishes `insufficient_quota` (billing; not retryable) from `rate_limit_exceeded` (retryable after `retry-after`), as well as auth, model, permission, timeout, connection and server errors.
-  - On failure, `services/fallback_mentor.py` answers from the dataset profile, using `services/dataset_guidance.py` for column explanations and the cleaning plan, and from the lesson context. The reviewer uses static analysis.
-  - Pages show the notice with a **Retry** button. Fallback replies are never sent back to the model.
-  - System Diagnostics runs an AI health check: provider and key, model, API reachable, model reachable, and a 1-token completion.
+* **AI resilience:** see 4.7. Every AI call goes through the AI gateway; learners never see provider errors.
 * **Schema Consistency Check** (`database/schema_consistency.py`, `python -m database.schema_consistency`): statically compares `schema.sql` with the data-layer code. It covers tables, the columns used in filters, orders, upserts, inserts and updates, `rpc()` functions, buckets and the in-memory store. It runs in the test suite, so drift between the repository's schema and code fails CI.
 
 ---
+
+
+### 4.7 The AI gateway (multi-provider, offline-first)
+
+`services/ai_gateway/` is the only route to an AI provider; a test fails if any other module imports `openai`.
+Callers build a `GenerateRequest` (operation, messages, and an `offline` function that writes the local answer)
+and call `gateway.generate()` or `gateway.stream()`. They never learn which provider answered.
+
+* **Modes** (`provider_factory.py`): `OFFLINE_ONLY` (default), `AUTO` (OpenAI, OpenRouter, Gemini, local model,
+  Offline Mentor), `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY`. The mode comes from an
+  administrator override (AI Configuration, this process only), else `AI_PROVIDER_MODE`, else `OFFLINE_ONLY`.
+  Having credentials never changes the mode. The Offline Mentor is last in every mode.
+* **Providers** (`provider_base.py`): OpenAI, OpenRouter (`https://openrouter.ai/api/v1`), Gemini (its
+  OpenAI-compatible endpoint) and a local server share one OpenAI-protocol implementation, so no new dependency
+  is needed. Models come from secrets; only OpenAI keeps its existing default (`gpt-4o-mini`). A provider
+  without a key or model is skipped.
+* **Failover** (`gateway.py`): any provider error (quota, rate limit, service unavailable, timeout, connection,
+  configuration) moves to the next provider, and is logged with provider, model, latency and error type. Streaming
+  fails over before the first chunk; if a stream breaks midway, the answer is finished by the Offline Mentor.
+  The effective mode is `OFFLINE_ONLY` when the budget is used up, when every provider failed (10 minutes, then
+  automatic retry), or when every configured provider is cooling down.
+* **Health** (`health_monitor.py`): per provider, last success, average latency and cooldowns (30 minutes for
+  quota, key, access or model problems; the provider's retry-after for rate limits; 2 minutes otherwise).
+* **Cost** (`cost_tracker.py`): estimated cost per call (`AI_COST_PER_1K_TOKENS`, per-provider overrides; local
+  models cost 0) stored in `ai_usage` (migration 007). `MONTHLY_AI_BUDGET`: warning at 80%, `OFFLINE_ONLY` at 100%.
+* **Offline Mentor** (`offline_provider.py`): the primary mentor in the pilot. Answers from the lesson, the
+  dataset profile (column explanations, the prioritised cleaning plan with real numbers), the Decision Journal, the
+  roadmap stage and next task, the weakest reasoning habit with a concrete tip, and the most valuable rubric change.
+  Its replies are kept out of later model prompts.
+* **Migrated callers:** the AI Instructor (including the dataset mentor and Decision Journal coaching in its
+  prompts) and the Notebook Reviewer. The Project Coach, reflection scoring and rubric always ran locally and never
+  called a provider. Diagnostics report provider health from live traffic; only the administrator's **Test
+  providers** contacts a provider.
 
 ## 5. Page flow diagram
 

@@ -67,11 +67,11 @@ copy .streamlit\secrets.toml.example .streamlit\secrets.toml   # macOS/Linux: cp
 ```
 Edit `.streamlit/secrets.toml`:
 ```toml
-OPENAI_API_KEY = "sk-..."
 SUPABASE_URL   = "https://abcdefghijklmnop.supabase.co"
 SUPABASE_KEY   = "sb_secret_..."
-# OPENAI_MODEL = "gpt-4o-mini"
-# ANALYTICS_PASSWORD = "choose-one"   # protects Settings, Project Analytics
+ADMIN_PASSWORD = "choose-one"         # opens AI Configuration; also set ANALYTICS_PASSWORD if you like
+# AI_PROVIDER_MODE = "OFFLINE_ONLY"   # pilot default: no external AI calls, no AI costs
+# OPENAI_API_KEY = "sk-..."           # used only when an administrator chooses a mode that includes OpenAI
 ```
 Then run the app with `streamlit run app.py`, or in VS Code use **Run and Debug → "Run ML Mentor AI (Streamlit)"**. Run the tests with `pytest`, or use VS Code's **Testing** panel.
 
@@ -119,7 +119,8 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 - [ ] Onboarding: name → goal → experience → 12-question readiness check → results with a recommended path → Student ID `MLA-<year>-0001`.
 - [ ] Supabase **Table Editor → users_profile** shows that learner with `readiness` filled in, and `student_id_counters` shows the current year.
 - [ ] A second learner gets `MLA-<year>-0002`.
-- [ ] **AI Instructor:** the lesson focus shows path, module and lesson; the first reply asks you a question before explaining; there is no "Offline AI mode" notice.
+- [ ] **AI Instructor:** the lesson focus shows path, module and lesson; the first reply asks you a question before explaining; answers never mention providers, keys or errors.
+- [ ] **AI Configuration** (System Diagnostics, administrator password): mode OFFLINE_ONLY (default), active provider Offline Mentor, cost 0.0000 USD.
 - [ ] **Learning Paths:** marking a lesson complete adds a `progress` row.
 - [ ] **Dataset Lab:** generating a dataset shows learning objectives, adds a `generated_datasets` row, and adds a CSV under **Storage → datasets → MLA-…/**.
 - [ ] **Notebook Review:** uploading `assets/sample_notebook.ipynb` shows the Step 1 static analysis (12/12 workflow steps); **Get feedback** adds a `notebook_reviews` row and files in the `notebooks` and `reports` buckets.
@@ -161,8 +162,8 @@ Run **Settings, System Diagnostics** first. The full guide, with SQL verificatio
 | "…(ConnectError / ProxyError)" | Project paused or wrong URL |
 | `permission denied for function allocate_student_id` | You used the anon key; switch to the secret/service_role key |
 | `Invalid JWT` with an `sb_secret_` key | Run `pip install -U supabase`; if it persists, use the legacy `service_role` key |
-| **Offline AI mode** notice | `OPENAI_API_KEY` missing or invalid |
-| "AI temporarily unavailable: Quota exhausted" (`insufficient_quota`) | Add credit or raise the monthly budget at platform.openai.com, Settings, Billing and Limits. Learners keep working with local guidance meanwhile |
+| AI answers seem generic | The pilot runs OFFLINE_ONLY by design: the Offline Mentor answers from the lesson, dataset, journal, roadmap, rubric and reasoning scores. To use a provider, set `AI_PROVIDER_MODE` (see TROUBLESHOOTING section 8) |
+| AI Configuration says "effective OFFLINE_ONLY" while AUTO is configured | Every provider failed, the budget is reached, or no provider is configured: the reason is shown. Learners are not affected |
 | "AI temporarily unavailable: Rate limit exceeded" | Requests or tokens per minute exceeded: wait and click **Retry**, or raise the usage tier for classes |
 | `ModuleNotFoundError` on Streamlit Cloud | `requirements.txt` must be next to `app.py` |
 | The Dataset Workspace, Decision Journal or Portfolio Builder says "not set up yet" | Apply the pending migrations shown in System Diagnostics (002, 003 or 004). The rest of the app keeps working meanwhile |

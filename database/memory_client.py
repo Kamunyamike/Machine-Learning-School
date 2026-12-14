@@ -53,7 +53,7 @@ def format_student_id(year: int, number: int) -> str:
 # Timestamp columns that Postgres fills with DEFAULT now() (kept in step with
 # schema.sql by database/schema_consistency.py).
 CREATED_AT_TABLES = ("users_profile", "notebook_reviews", "generated_datasets", "uploaded_datasets",
-                     "decision_journal", "portfolio_projects", "stage_predictions", "project_events")
+                     "decision_journal", "portfolio_projects", "stage_predictions", "project_events", "ai_usage")
 UPDATED_AT_TABLES = ("users_profile", "progress", "uploaded_datasets", "decision_journal",
                      "portfolio_projects", "stage_predictions")
 CHILD_TABLES = ("progress", "notebook_reviews", "generated_datasets", "uploaded_datasets",
@@ -70,6 +70,8 @@ DEFAULTS = {
                                            "limitations", "next_steps", "what_i_learned")}
                           | {"self_assessment": {}},
     "project_events": {"upload_id": None, "details": {}},
+    "ai_usage": {"model": "", "operation": "", "prompt_tokens": 0, "completion_tokens": 0, "estimated_cost": 0,
+                 "latency_ms": 0, "ok": True, "error_category": ""},
     "stage_predictions": {"subject": "", "predicted_choice": "", "expectation": "", "reason": "",
                           "mentor_choice": "", "actual": "", "matched": None, "details": {}},
 }

@@ -19,7 +19,7 @@ ui.page_header(f"Welcome back, {learner['student_name'].split()[0]}",
 flash = st.session_state.pop("flash", None)
 if flash:
     st.success(flash)
-ui.service_notices(ai=True)
+ui.service_notices()
 
 # ---------------------------------------------------------------------------
 # Current learning path and current lesson

@@ -172,7 +172,7 @@ class FakeClient:
         return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
 
 
-def test_ai_review_is_normalised(monkeypatch):
+def test_ai_review_is_normalised(use_provider):
     payload = {
         "rubric": {"knowledge": 90, "coding": 150, "data_cleaning": "80", "modeling": None,
                    "documentation": 70, "visualization": 60},
@@ -183,7 +183,7 @@ def test_ai_review_is_normalised(monkeypatch):
         "recommended_next_lesson": "Logistic Regression for Classification",
     }
     fake = FakeClient(payload)
-    monkeypatch.setattr(nr, "get_client", lambda: fake)
+    use_provider(fake)
     report = nr.review_notebook(nr.parse_notebook(GOOD_NB))
 
     assert report["mode"] == "ai"
@@ -199,19 +199,22 @@ def test_ai_review_is_normalised(monkeypatch):
     assert "Loan Default Prediction" in call["messages"][1]["content"]
 
 
-def test_ai_unknown_lesson_falls_back_to_suggestion(monkeypatch):
-    fake = FakeClient({"rubric": {}, "recommended_next_lesson": "Quantum Basket Weaving"})
-    monkeypatch.setattr(nr, "get_client", lambda: fake)
+def test_ai_unknown_lesson_falls_back_to_suggestion(use_provider):
+    use_provider(FakeClient({"rubric": {}, "recommended_next_lesson": "Quantum Basket Weaving"}))
     report = nr.review_notebook(nr.parse_notebook(POOR_NB))
     assert report["recommended_next_lesson"] is not None
 
 
-def test_ai_failure_falls_back_to_offline(monkeypatch):
-    monkeypatch.setattr(nr, "get_client", lambda: FakeClient(exc=TimeoutError("slow")))
+def test_ai_failure_falls_back_to_offline_silently(use_provider):
+    use_provider(FakeClient(exc=TimeoutError("slow")))
     report = nr.review_notebook(nr.parse_notebook(GOOD_NB))
-    assert report["mode"] == "offline"
-    assert "temporarily unavailable (Request timed out: OpenAI" in report["note"]
-    assert report["ai_error"]["exc_type"] == "TimeoutError" and report["ai_error"]["retryable"]
+    assert report["mode"] == "offline" and "ai_error" not in report
+    assert "unavailable" not in report.get("note", "") and "OpenAI" not in report["summary"]
+
+
+def test_review_is_offline_by_default():
+    report = nr.review_notebook(nr.parse_notebook(GOOD_NB))
+    assert report["mode"] == "offline" and "API key" not in report["summary"]
 
 
 def test_report_markdown():
@@ -277,9 +280,9 @@ def test_leakage_detail_names_cells():
     assert "cell 0" in a["risks"]["leakage_detail"] and "cell 1" in a["risks"]["leakage_detail"]
 
 
-def test_static_analysis_json_is_in_llm_prompt(monkeypatch):
+def test_static_analysis_json_is_in_llm_prompt(use_provider):
     fake = FakeClient({"rubric": {}})
-    monkeypatch.setattr(nr, "get_client", lambda: fake)
+    use_provider(fake)
     report = nr.review_notebook(nr.parse_notebook(GOOD_NB))
     prompt = fake.calls[0]["messages"][1]["content"]
     assert "STATIC ANALYSIS" in prompt

@@ -14,7 +14,6 @@ import streamlit as st
 
 from components import ui
 from components.decision_journal_ui import recap_list
-from components.errors import render_ai_notice
 from components.session import db_guard, require_learner
 from database import models
 from services import ai_instructor
@@ -61,7 +60,7 @@ ui.page_header("AI Instructor",
                "Dataset Mentor: teaching this lesson with your own data." if active else
                "Questions first, then explanations. Think out loud and make guesses.",
                eyebrow="Learn")
-ui.service_notices(ai=True)
+ui.service_notices()
 
 top_l, top_r1, top_r2 = st.columns([4, 1, 1], vertical_alignment="bottom")
 lesson_id = top_l.selectbox("Lesson focus", lesson_ids, format_func=_label, key="instructor_ctx")
@@ -124,30 +123,17 @@ for msg in history:
     with st.chat_message(msg["role"], avatar=AVATARS[msg["role"]]):
         st.markdown(msg["content"])
 
-# AI fallback: the last reply came from local guidance; offer a retry without reloading.
-retry = False
-last = history[-1] if history else None
-if last and last.get("fallback") and len(history) >= 2 and history[-2]["role"] == "user":
-    if render_ai_notice(last["error"], key=f"retry_{chat_key}_{len(history)}"):
-        history.pop()  # drop the fallback reply; the learner's question stays
-        retry = True
-
 
 def respond(question_history: list[dict]) -> None:
-    """Stream a reply for the conversation and store it (marked when it is a fallback)."""
-    status: dict = {}
+    """Stream a reply for the conversation (the AI gateway always answers) and store it."""
+    meta: dict = {}
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         reply = st.write_stream(ai_instructor.stream_reply(question_history, lesson, learner, completed,
-                                                           dataset_ctx, status=status))
-    message = {"role": "assistant", "content": reply if isinstance(reply, str) else "".join(map(str, reply))}
-    if status.get("error"):
-        message.update(fallback=True, error=status["error"].as_dict())
-    question_history.append(message)
+                                                           dataset_ctx, meta))
+    question_history.append({"role": "assistant", "local": bool(meta.get("local")),
+                             "content": reply if isinstance(reply, str) else "".join(map(str, reply))})
     st.rerun()
 
-
-if retry:
-    respond(history)
 
 pending = None
 quick = DATASET_PROMPTS if active else QUICK_PROMPTS
