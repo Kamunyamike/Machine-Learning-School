@@ -72,17 +72,6 @@ class Scripted:
             "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50}})
 
 
-@pytest.fixture
-def providers(use_provider):
-    """providers(openai=Scripted(...), openrouter=..., gemini=..., mode="AUTO"): configure and script providers."""
-    def install(mode: str = "AUTO", **scripted: Scripted) -> dict[str, Scripted]:
-        for key, fake in scripted.items():
-            use_provider(fake.client, key, mode)
-        pf.set_override(mode)
-        return scripted
-    return install
-
-
 def _request(offline_text: str = "Offline guidance.") -> GenerateRequest:
     return GenerateRequest("test.op", [{"role": "user", "content": "How should I handle missing values?"}],
                            offline=lambda: offline_text, max_tokens=50)

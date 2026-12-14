@@ -6,7 +6,8 @@ Settings (st.secrets or environment):
 * AI_COST_PER_1K_TOKENS     estimated price per 1,000 tokens (default 0.002 USD); providers bill
                             differently, so set it for your model, or per provider with
                             OPENAI_COST_PER_1K_TOKENS, OPENROUTER_COST_PER_1K_TOKENS,
-                            GEMINI_COST_PER_1K_TOKENS or LOCAL_COST_PER_1K_TOKENS (local default 0)
+                            GEMINI_COST_PER_1K_TOKENS or LOCAL_COST_PER_1K_TOKENS; local models and
+                            free channels (free_channels.py) default to 0, e.g. GROQ_COST_PER_1K_TOKENS
 
 At 80% of the budget administrators see a warning (diagnostics and the AI Configuration
 section, plus the server log). At 100% the gateway switches to OFFLINE_ONLY until the next
@@ -24,6 +25,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from services.ai_gateway.free_channels import CHANNEL_KEYS
 from services.runtime_config import read_setting
 
 log = logging.getLogger("ml_mentor_ai.ai")
@@ -51,7 +53,7 @@ def rate(provider_key: str) -> float:
     specific = _float(read_setting(f"{provider_key.upper()}_COST_PER_1K_TOKENS"))
     if specific is not None:
         return specific
-    if provider_key == "local":
+    if provider_key == "local" or provider_key in CHANNEL_KEYS:
         return 0.0
     general = _float(read_setting("AI_COST_PER_1K_TOKENS"))
     return general if general is not None else DEFAULT_COST_PER_1K

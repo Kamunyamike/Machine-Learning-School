@@ -259,6 +259,22 @@ the rubric and the learner's reasoning scores. Notebook reviews use the static a
 `OPENROUTER_ONLY`, `GEMINI_ONLY` or `LOCAL_ONLY`) with that provider's key and model. To try a mode without
 changing secrets, use **Mode for this server** in AI Configuration; it lasts until the app restarts.
 
+**Free-tier channels (when paid credit runs out).** Groq, Cerebras, NVIDIA NIM, Cloudflare Workers AI, OVHcloud,
+Cohere and any other OpenAI-compatible service from the
+[free AI APIs list](https://github.com/RitOnchain/awesome-free-ai-apis) (the custom channel) can be added with a key
+and a model each. `AUTO` tries them after OpenAI, OpenRouter and Gemini; `FREE_ONLY` uses only them, so no paid
+provider is called. Free tiers allow a few hundred to about a thousand requests a day: when one is used up the
+provider answers HTTP 429, the channel is paused for the time it asks, and the next one answers. Configure two or
+three channels for a class. Free tiers may log or train on prompts, which include the learner's first name, dataset
+column names and journal notes: read each provider's terms before enabling it.
+
+| Free channel problem | Cause | Fix |
+|---|---|---|
+| Channel "needs NAME_MODEL" | No model set (none is assumed) | Copy a chat model ID from the provider's model list |
+| Cloudflare "needs CLOUDFLARE_ACCOUNT_ID" | The URL contains the account | Copy it from the Cloudflare dashboard |
+| Channel red, "bad_request" | The model rejects a parameter, or is not a chat model | Pick another chat model; prefer non-reasoning models, whose answers fit the token limit |
+| Answers come from the Offline Mentor after a pause | `AI_FAILOVER_SECONDS` (default 30) was reached while providers were slow | Remove slow channels or reorder them with `AI_FREE_CHANNELS` |
+
 **Verify:** **Settings, System Diagnostics** shows **Provider health** (enabled, reachable, model, last success,
 average latency; green, yellow or red) and, with the administrator password, **AI Configuration**. Normal
 diagnostics never contact a provider. **Test providers** sends a 5-token request to each enabled provider.

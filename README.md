@@ -60,10 +60,12 @@ All credentials come from `st.secrets` (`.streamlit/secrets.toml` locally, **App
 | `SUPABASE_URL` | For persistence | `https://<project-ref>.supabase.co` |
 | `SUPABASE_KEY` | For persistence | The **secret** (`sb_secret_…`) or legacy `service_role` key, used server-side only |
 | `ADMIN_PASSWORD` | Recommended | Opens AI Configuration (Settings, System Diagnostics) |
-| `AI_PROVIDER_MODE` | No | `OFFLINE_ONLY` (default: no external AI calls), `AUTO`, `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY` |
+| `AI_PROVIDER_MODE` | No | `OFFLINE_ONLY` (default: no external AI calls), `AUTO`, `FREE_ONLY`, `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY` |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | No | OpenAI (model default `gpt-4o-mini`); used only when the mode allows it |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | No | OpenRouter; both required |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | No | Gemini; both required |
+| `GROQ_*`, `CEREBRAS_*`, `NVIDIA_*`, `CLOUDFLARE_*`, `OVH_*`, `COHERE_*`, `CUSTOM_AI_*` | No | Free-tier channels: `{NAME}_API_KEY` and `{NAME}_MODEL` (Cloudflare also `CLOUDFLARE_ACCOUNT_ID`; custom also `CUSTOM_AI_URL`). Order with `AI_FREE_CHANNELS` |
+| `AI_FAILOVER_SECONDS` | No | Stop trying providers after this many seconds (default 30) |
 | `LOCAL_MODEL_URL`, `LOCAL_MODEL` | No | A local OpenAI-compatible server; both required |
 | `MONTHLY_AI_BUDGET`, `AI_COST_PER_1K_TOKENS` | No | Cost protection: warn at 80%, OFFLINE_ONLY at 100% |
 | `DEBUG_MODE` | No | `true` shows full stack traces in the app (developers only) |
@@ -130,6 +132,7 @@ ml_mentor_ai/
 │   │   ├── provider_factory.py    # Modes (default OFFLINE_ONLY) and provider order
 │   │   ├── provider_base.py       # Provider interface; OpenAI-compatible implementation
 │   │   ├── openai_provider.py, openrouter_provider.py, gemini_provider.py, local_provider.py
+│   │   ├── free_channels.py       # Free-tier channels: Groq, Cerebras, NVIDIA, Cloudflare, OVH, Cohere, custom
 │   │   ├── offline_provider.py    # Offline Mentor: dataset, journal, roadmap, rubric, reasoning, lesson
 │   │   ├── health_monitor.py      # Last success, latency, cooldowns, automatic offline and recovery
 │   │   └── cost_tracker.py        # MONTHLY_AI_BUDGET: warn at 80%, OFFLINE_ONLY at 100%
@@ -191,6 +194,7 @@ ml_mentor_ai/
 │   ├── test_learning_loop.py      # Reflection scoring, timeline, reason revisions, portfolio storage
 │   ├── test_portfolio.py          # Notebook runner, executed notebook, readiness, README, repository zip
 │   ├── test_ai_gateway.py         # Offline-first default, failover, recovery, budget, learner safety
+│   ├── test_free_channels.py      # Free-tier channels, FREE_ONLY, provider quirks, failover time limit
 │   ├── test_completion_analytics.py # Milestones, funnel, recorded once, never raises, backfill, paging
 │   ├── test_project_coach.py      # Roadmap, predict-then-compare, rubric, growth analytics, publish and release checks
 │   ├── test_migrations.py         # Migration lint, schema.sql is current, pending, optional real Postgres
@@ -228,7 +232,7 @@ Private buckets: `notebooks`, `datasets`, `reports`, `workspace`. Object keys st
 ## Testing
 
 ```bash
-pytest                       # about 490 tests, under 15 s, no network or secrets needed
+pytest                       # about 510 tests, under 15 s, no network or secrets needed
 python -m database.schema_consistency   # migrations vs code: tables, columns, functions, buckets
 python -m database.migrator check       # migration rules, and schema.sql matches the migrations
 ```

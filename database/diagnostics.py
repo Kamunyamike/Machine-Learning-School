@@ -238,7 +238,7 @@ def check_buckets(client: Any) -> list[Check]:
 
 
 # ---------------------------------------------------------------------------
-# AI health check (OpenAI)
+# AI health check (every provider of the AI gateway)
 # ---------------------------------------------------------------------------
 
 AI_GROUP = "AI providers"
@@ -299,8 +299,8 @@ def check_ai(test_external: bool = False) -> list[Check]:
     out = [Check(AI_GROUP, "Provider mode", WARN if state.reason else PASS,
                  detail + (f" Reason: {state.reason}." if state.reason else ""),
                  "Learners are served by the Offline Mentor meanwhile; nothing is interrupted." if state.reason else "")]
-    chain = pf.MODES[state.effective]
-    for key in pf.PRIORITY[:-1]:
+    chain = tuple(pf.keys(state.effective))
+    for key in pf.listed()[:-1]:
         out.append(_provider_check(pf.provider(key), chain, state.effective, test_external))
     started = time.perf_counter()
     reply = pf.provider("offline").complete(GenerateRequest("diagnostics.offline", [], offline=lambda: "")).text

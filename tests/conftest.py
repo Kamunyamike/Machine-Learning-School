@@ -47,7 +47,9 @@ def offline_ai(monkeypatch):
     from services.ai_gateway.cost_tracker import tracker
     from services.ai_gateway.health_monitor import monitor
 
-    for name in AI_SETTINGS:
+    from services.ai_gateway.free_channels import all_settings
+
+    for name in (*AI_SETTINGS, "AI_FAILOVER_SECONDS", *all_settings()):
         monkeypatch.delenv(name, raising=False)
     pf.set_override(None)
     monitor.reset()
@@ -74,6 +76,8 @@ def use_provider(monkeypatch):
         if p.base_url_setting:
             monkeypatch.setenv(p.base_url_setting, "http://localhost:11434/v1")
         monkeypatch.setenv(p.model_setting, f"{key}-test-model")
+        for name in p.missing_config():  # free channels: URL settings such as CLOUDFLARE_ACCOUNT_ID
+            monkeypatch.setenv(name, "https://free.test/v1" if name.endswith("_URL") else "test-account")
         monkeypatch.setattr(p, "client", lambda: fake)
         pf.set_override(mode or f"{key.upper()}_ONLY")
         return p
@@ -92,3 +96,19 @@ def learner():
 def sid(learner):
     """The fixture learner's generated student_id (MLA-YYYY-NNNN)."""
     return learner["student_id"]
+
+
+@pytest.fixture
+def providers(use_provider):
+    """providers(openai=Scripted(...), groq=..., mode="AUTO"): configure scripted providers and select a mode.
+
+    Each value has a ``client`` (an OpenAI SDK client); see tests/test_ai_gateway.Scripted.
+    """
+    from services.ai_gateway import provider_factory as pf
+
+    def install(mode: str = "AUTO", **scripted):
+        for key, fake in scripted.items():
+            use_provider(fake.client, key, mode)
+        pf.set_override(mode)
+        return scripted
+    return install

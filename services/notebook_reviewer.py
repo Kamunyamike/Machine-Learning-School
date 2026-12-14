@@ -256,13 +256,30 @@ def review_notebook(nb: ParsedNotebook, analysis: dict[str, Any] | None = None) 
     if response.offline:
         return _offline_review(checks, analysis)
     try:
-        data = json.loads(response.text or "{}")
-        if not isinstance(data, dict):
-            raise ValueError("not a JSON object")
+        data = json_object(response.text)
     except ValueError:  # an answer that is not valid JSON: use the rule-based review
         log.warning("Notebook review from %s was not valid JSON; using the rule-based review.", response.provider)
         return _offline_review(checks, analysis)
     return normalise_report(data, checks, mode="ai", analysis=analysis)
+
+
+def json_object(text: str | None) -> dict[str, Any]:
+    """The JSON object in a model answer.
+
+    Providers without JSON mode often wrap the object in a ```json fence or add a sentence around it,
+    so this also accepts the outermost {...} in the text. Raises ValueError when there is none.
+    """
+    text = (text or "").strip()
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            raise
+        data = json.loads(text[start:end + 1])
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    return data
 
 
 def build_review_prompt(nb: ParsedNotebook, analysis: dict[str, Any]) -> str:

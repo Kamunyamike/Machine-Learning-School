@@ -19,6 +19,7 @@ import streamlit as st
 from components.ui import esc, section
 from database import diagnostics as dx
 from services.ai_gateway import cost_tracker as ct
+from services.ai_gateway import free_channels as fc
 from services.ai_gateway import gateway
 from services.ai_gateway import provider_factory as pf
 from services.ai_gateway.health_monitor import monitor
@@ -84,13 +85,23 @@ def _unlocked() -> bool:
     return False
 
 
+def _free_summary() -> str:
+    """Which free-tier channels are ready, in the order they are tried, and how to add more."""
+    ready = [fc.CHANNELS[k].name for k in fc.order() if fc.CHANNELS[k].enabled()]
+    used = "used in AUTO after Gemini, and alone in FREE_ONLY" if ready else "none configured"
+    names = ", ".join(s.name or "Custom" for s in fc.SPECS)
+    return (f"{' > '.join(ready) if ready else 'None ready'} ({used}). Available: {names}; set a channel's key "
+            "and model in the secrets. Free tiers may log or train on prompts: check each provider's terms "
+            "before enabling it for learners.")
+
+
 def ai_configuration() -> None:
     """Administrator-only: mode, active provider, priority, cost, mode switch and live tests."""
     section("AI Configuration")
     if not _unlocked():
         return
     state = gateway.mode()
-    chain = [pf.provider(k) for k in pf.MODES[state.effective]]
+    chain = pf.chain(state.effective)
     usable = [p for p in chain if not p.external or (p.enabled() and monitor.available(p.key))]
     active = usable[0].name if usable else "Offline Mentor"
     cost = ct.tracker.status()
@@ -106,7 +117,9 @@ def ai_configuration() -> None:
         f"{esc(' > '.join(p.name for p in chain))}</div></li>"
         f"<li style='display:block'><strong>Cost status</strong><div class='mm-meta mm-status-{level}'>"
         f"Estimated {cost['spent']:.4f} USD this month; budget {esc(budget)}. Rate "
-        f"{ct.rate('openai'):g} USD per 1,000 tokens (AI_COST_PER_1K_TOKENS).</div></li></ul>")
+        f"{ct.rate('openai'):g} USD per 1,000 tokens (AI_COST_PER_1K_TOKENS).</div></li>"
+        f"<li style='display:block'><strong>Free channels</strong><div class='mm-meta'>{esc(_free_summary())}"
+        "</div></li></ul>")
     if cost["level"] == ct.WARNING:
         st.warning("Over 80% of MONTHLY_AI_BUDGET. At 100% the gateway switches to OFFLINE_ONLY automatically.")
     elif cost["level"] == ct.EXHAUSTED:

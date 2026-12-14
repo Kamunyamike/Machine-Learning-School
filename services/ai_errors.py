@@ -140,8 +140,8 @@ CATEGORIES: dict[str, dict[str, Any]] = {
         "recommendation": "Retry in a minute and check status.openai.com."},
     "not_configured": {
         "title": "AI not configured", "retryable": False,
-        "causes": ["OPENAI_API_KEY is not set in the app secrets"],
-        "recommendation": "Add OPENAI_API_KEY to the app secrets to enable the AI instructor."},
+        "causes": ["The provider's key or model is not set in the app secrets"],
+        "recommendation": "Add the provider's key and model to the app secrets (see AI Configuration)."},
     "unknown": {
         "title": "Unexpected AI error", "retryable": True, "causes": ["See the error message"],
         "recommendation": "Retry; if it persists, run Settings, System Diagnostics."},
@@ -150,7 +150,8 @@ CATEGORIES: dict[str, dict[str, Any]] = {
 
 def _category(exc_type: str, status: str, code: str, message: str) -> str:
     text = f"{code} {message}".lower()
-    if code == "insufficient_quota" or "exceeded your current quota" in text or "billing" in text:
+    if (code == "insufficient_quota" or status == "402" or "exceeded your current quota" in text or "billing" in text
+            or "insufficient credit" in text or "out of credits" in text):
         return "quota_exhausted"
     if status == "429" or exc_type == "RateLimitError" or code == "rate_limit_exceeded":
         return "rate_limited"

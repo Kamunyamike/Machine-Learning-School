@@ -444,18 +444,25 @@ The product is a machine learning project coach. The flagship flow is: upload da
 Callers build a `GenerateRequest` (operation, messages, and an `offline` function that writes the local answer)
 and call `gateway.generate()` or `gateway.stream()`. They never learn which provider answered.
 
-* **Modes** (`provider_factory.py`): `OFFLINE_ONLY` (default), `AUTO` (OpenAI, OpenRouter, Gemini, local model,
-  Offline Mentor), `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY`. The mode comes from an
+* **Modes** (`provider_factory.py`): `OFFLINE_ONLY` (default), `AUTO` (OpenAI, OpenRouter, Gemini, free channels,
+  local model, Offline Mentor), `FREE_ONLY` (free channels, Offline Mentor), `OPENAI_ONLY`, `OPENROUTER_ONLY`,
+  `GEMINI_ONLY`, `LOCAL_ONLY`. The mode comes from an
   administrator override (AI Configuration, this process only), else `AI_PROVIDER_MODE`, else `OFFLINE_ONLY`.
   Having credentials never changes the mode. The Offline Mentor is last in every mode.
 * **Providers** (`provider_base.py`): OpenAI, OpenRouter (`https://openrouter.ai/api/v1`), Gemini (its
   OpenAI-compatible endpoint) and a local server share one OpenAI-protocol implementation, so no new dependency
   is needed. Models come from secrets; only OpenAI keeps its existing default (`gpt-4o-mini`). A provider
   without a key or model is skipped.
+* **Free channels** (`free_channels.py`): free-tier OpenAI-compatible providers from the community list of free AI
+  APIs (Groq, Cerebras, NVIDIA NIM, Cloudflare Workers AI, OVHcloud, Cohere, plus one custom slot for any other
+  listed service). Each is a `ChannelSpec` (base URL, settings prefix, and whether it supports JSON mode and stream
+  usage; Cohere rejects `stream_options`). Order and selection: `AI_FREE_CHANNELS`. Estimated cost 0 by default.
+  Diagnostics list a channel once any of its settings is present.
 * **Failover** (`gateway.py`): any provider error (quota, rate limit, service unavailable, timeout, connection,
   configuration) moves to the next provider, and is logged with provider, model, latency and error type. Streaming
   fails over before the first chunk; if a stream breaks midway, the answer is finished by the Offline Mentor.
-  The effective mode is `OFFLINE_ONLY` when the budget is used up, when every provider failed (10 minutes, then
+  Failover stops after `AI_FAILOVER_SECONDS` (default 30), so a long chain of slow providers never keeps a learner
+  waiting. The effective mode is `OFFLINE_ONLY` when the budget is used up, when every provider failed (10 minutes, then
   automatic retry), or when every configured provider is cooling down.
 * **Health** (`health_monitor.py`): per provider, last success, average latency and cooldowns (30 minutes for
   quota, key, access or model problems; the provider's retry-after for rate limits; 2 minutes otherwise).

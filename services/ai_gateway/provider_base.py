@@ -129,6 +129,8 @@ class OpenAICompatibleProvider(Provider):
     base_url_setting: str = ""
     timeout: float = 45.0
     needs_key: bool = True
+    supports_json_mode: bool = True  # send response_format=json_object when a request asks for JSON
+    stream_usage: bool = True        # ask for token usage at the end of a stream (stream_options)
 
     def api_key(self) -> str:
         """The configured key ("" when missing or a placeholder)."""
@@ -164,7 +166,7 @@ class OpenAICompatibleProvider(Provider):
     def _params(self, request: GenerateRequest) -> dict[str, Any]:
         params: dict[str, Any] = {"model": self.model(), "messages": request.messages,
                                   "temperature": request.temperature, "max_tokens": request.max_tokens}
-        if request.json_mode:
+        if request.json_mode and self.supports_json_mode:
             params["response_format"] = {"type": "json_object"}
         return params
 
@@ -189,8 +191,8 @@ class OpenAICompatibleProvider(Provider):
         text: list[str] = []
         usage = None
         try:
-            chunks = self.client().chat.completions.create(**self._params(request), stream=True,
-                                                           stream_options={"include_usage": True})
+            extra = {"stream_options": {"include_usage": True}} if self.stream_usage else {}
+            chunks = self.client().chat.completions.create(**self._params(request), stream=True, **extra)
             for chunk in chunks:
                 u = getattr(chunk, "usage", None)
                 if u:

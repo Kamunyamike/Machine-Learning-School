@@ -14,7 +14,8 @@ Callers never know which provider answered. The gateway:
 4. ends with the Offline Mentor, which always answers, so learners never see an API error.
 
 If every external provider fails, it runs in OFFLINE_ONLY for a while and then tries
-again (health_monitor.DEGRADED_SECONDS).
+again (health_monitor.DEGRADED_SECONDS). Failover stops after AI_FAILOVER_SECONDS (default 30)
+so that a long chain of slow providers never keeps a learner waiting; the Offline Mentor answers.
 """
 
 from __future__ import annotations
@@ -28,10 +29,20 @@ from services.ai_gateway import provider_factory as pf
 from services.ai_gateway.cost_tracker import tracker
 from services.ai_gateway.health_monitor import monitor
 from services.ai_gateway.provider_base import GenerateRequest, Provider, ProviderError, Usage
-from services.runtime_config import debug_mode
+from services.runtime_config import debug_mode, read_setting
 
 log = logging.getLogger("ml_mentor_ai.ai")
 INTERRUPTED = "\n\n---\n\n"
+DEFAULT_FAILOVER_SECONDS = 30.0
+
+
+def failover_seconds() -> float:
+    """AI_FAILOVER_SECONDS: how long to keep trying providers before the Offline Mentor answers."""
+    try:
+        value = float(read_setting("AI_FAILOVER_SECONDS") or DEFAULT_FAILOVER_SECONDS)
+    except ValueError:
+        return DEFAULT_FAILOVER_SECONDS
+    return value if value > 0 else DEFAULT_FAILOVER_SECONDS
 
 
 @dataclass
@@ -85,10 +96,20 @@ class Gateway:
                              f"failures; the first is retried in {int(soonest // 60) + 1} min")
         return ModeState(configured, source, configured)
 
-    def _externals(self) -> list[Provider]:
-        """External providers of the effective mode that are configured and not cooling down, in order."""
-        return [p for p in pf.chain(self.mode().effective)
-                if p.external and p.enabled() and monitor.available(p.key)]
+    def _externals(self, operation: str, run: dict[str, bool]) -> Iterator[Provider]:
+        """External providers of the effective mode that are configured and not cooling down, in order.
+
+        Stops early (and sets ``run["cut_short"]``) once AI_FAILOVER_SECONDS have passed.
+        """
+        started, limit = time.perf_counter(), failover_seconds()
+        for p in [p for p in pf.chain(self.mode().effective)
+                  if p.external and p.enabled() and monitor.available(p.key)]:
+            if time.perf_counter() - started > limit:
+                run["cut_short"] = True
+                log.warning("AI %s: failover time limit (%.0f s) reached before %s; the Offline Mentor answers.",
+                            operation, limit, p.name)
+                return
+            yield p
 
     def _success(self, p: Provider, request: GenerateRequest, usage: Usage, started: float) -> float:
         ms = (time.perf_counter() - started) * 1000
@@ -112,8 +133,8 @@ class Gateway:
         if debug_mode():
             log.warning("AI debug %s: status=%s code=%s message=%r", p.name, info.status, info.code, info.message)
 
-    def _after_all_failed(self, attempts: list[dict[str, str]]) -> None:
-        if attempts:
+    def _after_all_failed(self, attempts: list[dict[str, str]], run: dict[str, bool]) -> None:
+        if attempts and not run.get("cut_short"):
             names = ", ".join(a["provider"] for a in attempts)
             monitor.set_degraded(f"every external provider failed ({names})")
             log.warning("AI gateway: every external provider failed (%s); running OFFLINE_ONLY for now.", names)
@@ -121,7 +142,8 @@ class Gateway:
     def generate(self, request: GenerateRequest) -> GatewayResponse:
         """Answer in one piece. Never raises for provider problems."""
         attempts: list[dict[str, str]] = []
-        for p in self._externals():
+        run: dict[str, bool] = {}
+        for p in self._externals(request.operation, run):
             started = time.perf_counter()
             try:
                 completion = p.complete(request)
@@ -130,7 +152,7 @@ class Gateway:
                 continue
             ms = self._success(p, request, completion.usage, started)
             return GatewayResponse(completion.text, p.key, p.model(), False, ms, attempts)
-        self._after_all_failed(attempts)
+        self._after_all_failed(attempts, run)
         offline = pf.provider("offline")
         started = time.perf_counter()
         text = offline.complete(request).text
@@ -146,7 +168,8 @@ class Gateway:
         meta = meta if meta is not None else {}
         meta["local"] = False
         attempts: list[dict[str, str]] = []
-        for p in self._externals():
+        run: dict[str, bool] = {}
+        for p in self._externals(request.operation, run):
             started = time.perf_counter()
             usage = Usage(estimated=True)
             try:
@@ -164,7 +187,7 @@ class Gateway:
                 continue
             self._success(p, request, usage, started)
             return
-        self._after_all_failed(attempts)
+        self._after_all_failed(attempts, run)
         started = time.perf_counter()
         meta["local"] = True
         yield pf.provider("offline").complete(request).text
@@ -173,9 +196,9 @@ class Gateway:
     def provider_health(self) -> list[dict[str, object]]:
         """Health of every provider, in priority order, for diagnostics."""
         state = self.mode()
-        in_chain = set(pf.MODES[state.effective])
+        in_chain = set(pf.keys(state.effective))
         out = []
-        for key in pf.PRIORITY:
+        for key in pf.listed():
             p = pf.provider(key)
             status = monitor.status(key, p.enabled(), key in in_chain)
             status.update({"key": key, "name": p.name, "model": p.model() if p.enabled() or key == "openai" else "",

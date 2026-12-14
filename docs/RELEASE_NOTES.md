@@ -1,5 +1,33 @@
 # Release notes
 
+## Free-tier AI channels
+
+When paid credit runs out, the gateway can now use free-tier providers from the community list of free AI APIs
+(github.com/RitOnchain/awesome-free-ai-apis, CC BY 4.0). No learner-facing change and no new pages.
+
+* **Channels:** Groq, Cerebras, NVIDIA NIM, Cloudflare Workers AI, OVHcloud AI Endpoints and Cohere, plus a custom
+  slot for any other OpenAI-compatible service on the list. Base URLs were checked against each provider's
+  documentation. A channel is used only when its key and model are set; no model is hard-coded.
+* **Where they sit:** `AUTO` tries OpenAI, OpenRouter, Gemini, then the free channels, the local model and the Offline
+  Mentor. A new `FREE_ONLY` mode uses only the free channels. `AI_FREE_CHANNELS` sets which ones and in what order.
+* **Provider quirks handled:** Cohere rejects the streaming usage option; JSON mode is only sent where the provider
+  supports it, and the notebook reviewer now also reads JSON wrapped in a code fence or a sentence. HTTP 402
+  ("payment required", used when free credit is gone) counts as exhausted quota.
+* **Failover time limit:** `AI_FAILOVER_SECONDS` (default 30) caps how long one request tries providers before the
+  Offline Mentor answers, so a long chain never leaves a learner waiting.
+* **Cost:** free channels are counted at 0 unless `{NAME}_COST_PER_1K_TOKENS` is set.
+
+**Decisions to review:**
+1. The pilot default is still `OFFLINE_ONLY`. Free channels are used only after an administrator chooses `AUTO` or
+   `FREE_ONLY`.
+2. Prompts include the learner's first name, dataset column names and journal notes. Some free tiers log or train on
+   prompts; check each provider's terms before enabling it. The Cohere trial key and NVIDIA's developer access are
+   intended for evaluation.
+3. Six named channels plus one custom slot were added, not all 89 services: most of the list is small, trial-only or
+   needs a phone or card, and each named channel needed its URL and quirks checked. More can be added as presets.
+
+---
+
 ## Multi-provider AI gateway (offline-first pilot)
 
 Every AI request now goes through one gateway (`services/ai_gateway/`). Callers ask for an answer and never learn
