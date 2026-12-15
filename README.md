@@ -3,7 +3,7 @@
 **Your Personal AI Machine Learning Instructor**
 *Learn. Build. Get Feedback. Become an ML Engineer.*
 
-ML Mentor AI is an AI-powered machine-learning school for beginners, data-science students, career changers, undergraduates and AfriCDSA learners. It runs entirely on **Streamlit Cloud**, with **Supabase** (PostgreSQL + Storage) for data and files and **OpenAI** for the AI instructor and notebook reviews.
+ML Mentor AI is an AI-powered machine-learning school for beginners, data-science students, career changers, undergraduates and AfriCDSA learners. It runs entirely on **Streamlit Cloud**, with **Supabase** (PostgreSQL + Storage) for data and files. AI answers for the instructor and notebook reviews come through one AI gateway: in the pilot, free models on **OpenRouter**, then **NVIDIA**, then the built-in **Offline Mentor**, so learners are never blocked.
 
 ## What learners can do
 
@@ -11,7 +11,7 @@ ML Mentor AI is an AI-powered machine-learning school for beginners, data-scienc
 2. **Get a personalised learning path**, with plain-language reasons, and a **Student ID** (`MLA-2026-0001`) to resume on any device.
 3. **Learn with the AI Instructor.** It knows your current path, module, lesson and level, teaches Socratically (I DO → WE DO → YOU DO), and stays on the lesson.
 4. **Generate synthetic datasets:** 13 domains (Healthcare, Agriculture, Finance, Education, Retail, Monitoring & Evaluation, linked Baseline/Midline/Endline surveys, Food Security, Livelihoods, WASH, Maternal Health) × 3 difficulties × 100–5000 rows. Each includes missing values, outliers, duplicates, categorical features, a target, a project description and learning objectives. CSVs are saved to Supabase Storage.
-5. **Upload notebooks** for review. A deterministic static analysis (cells, train/test split, model training, metrics, visualisations, leakage) runs first; then OpenAI grades six criteria (Knowledge, Coding, Data Cleaning, Modeling, Documentation, Visualization) and returns a score, strengths, weaknesses and a recommended lesson. The notebook, report and metadata are saved to Supabase.
+5. **Upload notebooks** for review. A deterministic static analysis (cells, train/test split, model training, metrics, visualisations, leakage) runs first; then the AI gateway grades six criteria (Knowledge, Coding, Data Cleaning, Modeling, Documentation, Visualization) and returns a score, strengths, weaknesses and a recommended lesson. The notebook, report and metadata are saved to Supabase.
 6. **Complete a real project with a coach (the flagship).** Upload Dataset, Understand, Decide, Explain, Get feedback, Model, Evaluate, Notebook, Portfolio:
    - **Project roadmap** the moment a dataset is uploaded: project title, target, difficulty with reasons, estimated time, a seven-stage workflow with progress, recommended models and learning outcomes.
    - **Project Coach (predict, then compare):** at every stage the learner commits to a choice, an expectation (a number or a category) and a reason before seeing any recommendation, then sees it next to the mentor's choice and the actual result on their data. The comparison can be recorded straight into the Decision Journal.
@@ -47,7 +47,7 @@ pytest                                 # or the VS Code Testing panel
 
 The app runs end to end **even before you add secrets**:
 - With no Supabase secrets it runs in **demo mode**: an in-memory store with the same API, which loses data on restart.
-- With no OpenAI key it runs in **offline AI mode**: the instructor teaches from the curriculum and reviews use the static analysis.
+- With no AI key at all, the **Offline Mentor** answers: the instructor teaches from the curriculum, the dataset profile and the learner's journal, and reviews use the static analysis and rubric.
 
 Banners show when either mode is active. **Supabase setup and Streamlit Cloud deployment are covered step by step in [DEPLOYMENT.md](DEPLOYMENT.md).**
 
@@ -60,18 +60,19 @@ All credentials come from `st.secrets` (`.streamlit/secrets.toml` locally, **App
 | `SUPABASE_URL` | For persistence | `https://<project-ref>.supabase.co` |
 | `SUPABASE_KEY` | For persistence | The **secret** (`sb_secret_…`) or legacy `service_role` key, used server-side only |
 | `ADMIN_PASSWORD` | Recommended | Opens AI Configuration (Settings, System Diagnostics) |
-| `AI_PROVIDER_MODE` | No | `OFFLINE_ONLY` (default: no external AI calls), `AUTO`, `FREE_ONLY`, `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY` |
+| `AI_PROVIDER_MODE` | No | `FREE_ONLY` (default, the pilot: OpenRouter, NVIDIA, Offline Mentor; never paid), `OFFLINE_ONLY`, `AUTO`, `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY` |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | No | OpenAI (model default `gpt-4o-mini`); used only when the mode allows it |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | No | OpenRouter; both required |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Pilot | OpenRouter; both required. In FREE_ONLY the model must be free (`...:free` or `openrouter/free`) |
+| `NVIDIA_API_KEY`, `NVIDIA_MODEL` | Pilot | NVIDIA NIM; model default `meta/llama-3.3-70b-instruct` |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | No | Gemini; both required |
-| `GROQ_*`, `CEREBRAS_*`, `NVIDIA_*`, `CLOUDFLARE_*`, `OVH_*`, `COHERE_*`, `CUSTOM_AI_*` | No | Free-tier channels: `{NAME}_API_KEY` and `{NAME}_MODEL` (Cloudflare also `CLOUDFLARE_ACCOUNT_ID`; custom also `CUSTOM_AI_URL`). Order with `AI_FREE_CHANNELS` |
+| `AI_FREE_CHANNELS` | No | Free-tier order; default `openrouter,nvidia` then any optional channel that has a key (see `services/ai_gateway/free_channels.py`) |
 | `AI_FAILOVER_SECONDS` | No | Stop trying providers after this many seconds (default 30) |
 | `LOCAL_MODEL_URL`, `LOCAL_MODEL` | No | A local OpenAI-compatible server; both required |
 | `MONTHLY_AI_BUDGET`, `AI_COST_PER_1K_TOKENS` | No | Cost protection: warn at 80%, OFFLINE_ONLY at 100% |
 | `DEBUG_MODE` | No | `true` shows full stack traces in the app (developers only) |
 | `ANALYTICS_PASSWORD` | No | Protects Settings, Project Analytics. Recommended for the pilot |
 
-**Something not working?** Open **Settings, System Diagnostics** in the app (green/red checks for secrets, `SELECT 1`, RLS, tables, buckets, and an AI health check with a 1-token completion test), then follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). If OpenAI is unavailable, learners keep working: the instructor and reviewer fall back to local guidance and offer a **Retry**.
+**Something not working?** Open **Settings, System Diagnostics** in the app (green/red checks for secrets, `SELECT 1`, RLS, tables, buckets, provider health and the provider that answered last), then follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). If every AI provider is unavailable, learners keep working: the Offline Mentor answers, with no error shown.
 
 ## Folder structure
 
@@ -107,7 +108,7 @@ ml_mentor_ai/
 │   ├── analytics_store.py         # Project milestone events (recorded once, never raises) and funnel reads
 │   ├── errors.py                  # Classifies Supabase/network errors: type, code, HTTP status, cause, fix
 │   ├── schema_consistency.py      # Static check: schema.sql vs code (tables, columns, functions, buckets)
-│   └── diagnostics.py             # System checks: credentials, SELECT 1, RLS, tables, buckets, OpenAI
+│   └── diagnostics.py             # System checks: credentials, SELECT 1, RLS, tables, buckets, AI providers
 ├── components/
 │   ├── session.py                 # Session-state identity contract (student_id, name, goal, level, path)
 │   ├── onboarding.py              # Onboarding wizard + readiness check + Student ID; resume by ID
@@ -129,10 +130,10 @@ ml_mentor_ai/
 │   ├── prompts.py                 # All LLM prompt templates
 │   ├── ai_gateway/                # The only route to an AI provider (see docs/ARCHITECTURE.md 4.7)
 │   │   ├── gateway.py             # generate() and stream(): failover, then the Offline Mentor
-│   │   ├── provider_factory.py    # Modes (default OFFLINE_ONLY) and provider order
+│   │   ├── provider_factory.py    # Modes (default FREE_ONLY) and provider order
 │   │   ├── provider_base.py       # Provider interface; OpenAI-compatible implementation
 │   │   ├── openai_provider.py, openrouter_provider.py, gemini_provider.py, local_provider.py
-│   │   ├── free_channels.py       # Free-tier channels: Groq, Cerebras, NVIDIA, Cloudflare, OVH, Cohere, custom
+│   │   ├── free_channels.py       # Free tier: OpenRouter free models, NVIDIA, optional channels
 │   │   ├── offline_provider.py    # Offline Mentor: dataset, journal, roadmap, rubric, reasoning, lesson
 │   │   ├── health_monitor.py      # Last success, latency, cooldowns, automatic offline and recovery
 │   │   └── cost_tracker.py        # MONTHLY_AI_BUDGET: warn at 80%, OFFLINE_ONLY at 100%
@@ -165,7 +166,7 @@ ml_mentor_ai/
 │   ├── domains_general.py         # Data builders: Healthcare … Retail
 │   ├── domains_development.py     # Data builders: survey panel, Food Security, Livelihoods, WASH, Maternal Health
 │   ├── static_analysis.py         # Deterministic AST analysis of notebooks
-│   ├── notebook_reviewer.py       # Parse → analyse → OpenAI → normalised report
+│   ├── notebook_reviewer.py       # Parse → analyse → AI gateway → normalised report
 │   ├── progress_tracker.py        # Completion, level, skills, badges, milestones
 │   └── progress_charts.py         # Plotly figures for My Progress
 ├── pages/
@@ -179,7 +180,7 @@ ml_mentor_ai/
 │   ├── 8_Portfolio.py             # Portfolio Builder
 │   └── 9_Project_Analytics.py     # Settings: project completion funnel (aggregate only)
 ├── tests/
-│   ├── conftest.py                # Fresh in-memory database per test; OpenAI never called
+│   ├── conftest.py                # Fresh in-memory database per test; no AI provider called
 │   ├── test_supabase.py           # IDs, CRUD, Storage, real-SDK request checks, opt-in live test
 │   ├── test_dataset_generator.py  # All 13 domains, survey panel, DiD impact, FCS rules
 │   ├── test_notebook_reviewer.py  # Parsing, static analysis, analysis-in-prompt, scoring
@@ -193,7 +194,8 @@ ml_mentor_ai/
 │   ├── test_decision_journal.py   # Options, outcomes, assessments, mentor recall, exports (notebook runs)
 │   ├── test_learning_loop.py      # Reflection scoring, timeline, reason revisions, portfolio storage
 │   ├── test_portfolio.py          # Notebook runner, executed notebook, readiness, README, repository zip
-│   ├── test_ai_gateway.py         # Offline-first default, failover, recovery, budget, learner safety
+│   ├── test_ai_gateway.py         # Modes, failover, recovery, budget, learner safety
+│   ├── test_pilot_providers.py    # Pilot: FREE_ONLY, OpenRouter -> NVIDIA -> Offline Mentor, release check 6
 │   ├── test_free_channels.py      # Free-tier channels, FREE_ONLY, provider quirks, failover time limit
 │   ├── test_completion_analytics.py # Milestones, funnel, recorded once, never raises, backfill, paging
 │   ├── test_project_coach.py      # Roadmap, predict-then-compare, rubric, growth analytics, publish and release checks
@@ -232,7 +234,7 @@ Private buckets: `notebooks`, `datasets`, `reports`, `workspace`. Object keys st
 ## Testing
 
 ```bash
-pytest                       # about 510 tests, under 15 s, no network or secrets needed
+pytest                       # about 535 tests, under 15 s, no network or secrets needed
 python -m database.schema_consistency   # migrations vs code: tables, columns, functions, buckets
 python -m database.migrator check       # migration rules, and schema.sql matches the migrations
 ```

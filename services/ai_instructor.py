@@ -142,7 +142,7 @@ def stream_reply(history: list[dict[str, str]], lesson: dict[str, Any],
 
     ``meta["local"]`` is set to True when the Offline Mentor wrote the reply.
 
-    Goes through the AI gateway. In OFFLINE_ONLY mode (the pilot default), or when every
+    Goes through the AI gateway. In OFFLINE_ONLY mode, with no provider configured, or when every
     provider fails, the Offline Mentor answers from the lesson, the dataset profile and the
     learner's decisions. Never raises and never shows a provider error.
     """

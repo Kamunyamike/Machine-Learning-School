@@ -291,12 +291,16 @@ def test_summary_format() -> None:
 # OpenAI and debug mode
 # ---------------------------------------------------------------------------
 
-def test_ai_checks_in_the_default_offline_mode() -> None:
+def test_ai_checks_in_the_default_mode_without_keys() -> None:
     checks = {c.name: c for c in dx.check_ai()}
-    assert checks["Provider mode"].status == dx.PASS and "OFFLINE_ONLY (default)" in checks["Provider mode"].detail
-    for name in ("OpenAI", "OpenRouter", "Gemini", "Local model"):
-        assert checks[name].status == dx.SKIP
+    mode = checks["Provider mode"]
+    assert mode.status == dx.WARN and "FREE_ONLY (default); effective OFFLINE_ONLY" in mode.detail
+    assert "no provider of FREE_ONLY is configured" in mode.detail
+    assert checks["OpenRouter"].status == dx.SKIP and checks["NVIDIA NIM"].status == dx.SKIP
+    for hidden in ("OpenAI", "Gemini", "Local model", "Groq", "Cerebras"):  # optional, no settings: not listed
+        assert hidden not in checks
     assert checks["Offline Mentor"].status == dx.PASS and checks["Monthly budget"].status == dx.PASS
+    assert checks["Last answer"].status == dx.SKIP
 
 
 @pytest.mark.parametrize("value, expected", [("true", True), ("1", True), ("TRUE", True),
@@ -327,13 +331,14 @@ def test_unparsed_error_body_from_older_postgrest_is_recovered() -> None:
     assert info.message == "Invalid API key" and info.status == "401" and info.category != "unknown"
 
 
-def test_release_verification_on_a_healthy_project(project) -> None:
+def test_release_verification_on_a_healthy_project(project, monkeypatch) -> None:
     pytest.importorskip("sklearn")
     from services import release_check
 
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")      # the pilot needs one external provider
     project(healthy)
     checks = release_check.run()
-    assert [c.status for c in checks] == [dx.PASS] * 5, [(c.name, c.detail) for c in checks]
+    assert [c.status for c in checks] == [dx.PASS] * 6, [(c.name, c.detail) for c in checks]
 
 
 def test_release_verification_flags_migration_005_not_applied(project) -> None:

@@ -1,6 +1,6 @@
 """Multi-provider AI gateway: the only route from ML Mentor AI to an AI provider.
 
-See gateway.py for the flow and provider_factory.py for the modes (default OFFLINE_ONLY).
+See gateway.py for the flow and provider_factory.py for the modes (default FREE_ONLY).
 """
 
 from services.ai_gateway.gateway import Gateway, GatewayResponse, ModeState, gateway

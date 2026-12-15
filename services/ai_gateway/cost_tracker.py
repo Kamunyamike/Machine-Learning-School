@@ -25,7 +25,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from services.ai_gateway.free_channels import CHANNEL_KEYS
+from services.ai_gateway.free_channels import CHANNEL_KEYS, OPENROUTER, is_free_openrouter_model
 from services.runtime_config import read_setting
 
 log = logging.getLogger("ml_mentor_ai.ai")
@@ -59,8 +59,10 @@ def rate(provider_key: str) -> float:
     return general if general is not None else DEFAULT_COST_PER_1K
 
 
-def estimate(provider_key: str, total_tokens: int) -> float:
-    """Estimated cost of one call."""
+def estimate(provider_key: str, total_tokens: int, model: str = "") -> float:
+    """Estimated cost of one call (0 for OpenRouter's free models)."""
+    if provider_key == OPENROUTER and is_free_openrouter_model(model):
+        return 0.0
     return round(total_tokens / 1000 * rate(provider_key), 6)
 
 
@@ -90,7 +92,7 @@ class CostTracker:
     def record(self, provider_key: str, model: str, operation: str, prompt_tokens: int, completion_tokens: int,
                latency_ms: float, ok: bool, category: str = "") -> float:
         """Count one external call (best-effort database write); returns its estimated cost."""
-        cost = estimate(provider_key, prompt_tokens + completion_tokens) if ok else 0.0
+        cost = estimate(provider_key, prompt_tokens + completion_tokens, model) if ok else 0.0
         with self._lock:
             self._roll_month()
             self._memory_total += cost

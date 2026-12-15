@@ -21,6 +21,7 @@ so that a long chain of slow providers never keeps a learner waiting; the Offlin
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 import time
 from dataclasses import dataclass, field
 from typing import Iterator
@@ -71,8 +72,14 @@ class Gateway:
     """Multi-provider AI gateway with failover to the Offline Mentor."""
 
     def __init__(self) -> None:
-        self.last_provider = ""
-        self.last_model = ""
+        self.last_answer: dict[str, object] | None = None
+
+    def _remember(self, p: Provider, operation: str, attempts: list[dict[str, str]], ms: float) -> None:
+        """Keep which provider answered the latest request on this server (for System Diagnostics)."""
+        reason = self.mode().reason if not p.external and not attempts else ""
+        self.last_answer = {"key": p.key, "provider": p.name, "model": p.model(), "operation": operation,
+                            "offline": not p.external, "at": datetime.now(timezone.utc),
+                            "latency_ms": int(ms), "attempts": list(attempts), "reason": reason}
 
     def mode(self) -> ModeState:
         """Configured mode and the mode actually used right now."""
@@ -113,7 +120,6 @@ class Gateway:
 
     def _success(self, p: Provider, request: GenerateRequest, usage: Usage, started: float) -> float:
         ms = (time.perf_counter() - started) * 1000
-        self.last_provider, self.last_model = p.key, p.model()
         monitor.record_success(p.key, ms)
         if p.external:
             tracker.record(p.key, p.model(), request.operation, usage.prompt_tokens, usage.completion_tokens, ms, True)
@@ -151,13 +157,15 @@ class Gateway:
                 self._failure(p, request, err, started, attempts)
                 continue
             ms = self._success(p, request, completion.usage, started)
+            self._remember(p, request.operation, attempts, ms)
             return GatewayResponse(completion.text, p.key, p.model(), False, ms, attempts)
         self._after_all_failed(attempts, run)
         offline = pf.provider("offline")
         started = time.perf_counter()
         text = offline.complete(request).text
-        return GatewayResponse(text, offline.key, offline.model(), True, self._success(offline, request, Usage(),
-                                                                                         started), attempts)
+        ms = self._success(offline, request, Usage(), started)
+        self._remember(offline, request.operation, attempts, ms)
+        return GatewayResponse(text, offline.key, offline.model(), True, ms, attempts)
 
     def stream(self, request: GenerateRequest, meta: dict | None = None) -> Iterator[str]:
         """Yield the answer in chunks. Fails over before the first chunk; after it, finishes offline.
@@ -183,20 +191,22 @@ class Gateway:
                 if err.streamed:  # part of the answer is already on screen: finish with local guidance
                     meta["local"] = True
                     yield INTERRUPTED + pf.provider("offline").complete(request).text
+                    self._remember(pf.provider("offline"), request.operation, attempts, 0)
                     return
                 continue
-            self._success(p, request, usage, started)
+            self._remember(p, request.operation, attempts, self._success(p, request, usage, started))
             return
         self._after_all_failed(attempts, run)
         started = time.perf_counter()
         meta["local"] = True
         yield pf.provider("offline").complete(request).text
-        self._success(pf.provider("offline"), request, Usage(), started)
+        offline = pf.provider("offline")
+        self._remember(offline, request.operation, attempts, self._success(offline, request, Usage(), started))
 
     def provider_health(self) -> list[dict[str, object]]:
         """Health of every provider, in priority order, for diagnostics."""
         state = self.mode()
-        in_chain = set(pf.keys(state.effective))
+        in_chain = set(pf.keys(state.configured))  # a paused provider is still part of the configured mode
         out = []
         for key in pf.listed():
             p = pf.provider(key)
@@ -205,6 +215,8 @@ class Gateway:
                            "missing": p.missing_config(), "external": p.external})
             if not p.external:
                 status.update({"state": "green", "reachable": True})
+            elif key not in in_chain:
+                status["state"] = "grey"  # configured but not part of this mode (e.g. OpenAI in FREE_ONLY)
             out.append(status)
         return out
 

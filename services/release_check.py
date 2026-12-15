@@ -8,6 +8,8 @@ Run from Settings, System Diagnostics, "Run release verification". It checks, in
 4. Notebook export a sample project notebook builds and runs end to end on this server,
                    with scikit-learn and matplotlib, producing figures and no errors
 5. ZIP export      the sample project's repository zip passes every publish check
+6. AI providers    when an external mode (FREE_ONLY, the default, or AUTO...) is set, at least one
+                   external provider of that mode is configured; no request is sent to any provider
 
 It only reads from the database (no test rows are written), and the sample project is
 built in memory from a generated dataset, so it is safe to run on a live deployment.
@@ -74,6 +76,37 @@ def _read_probe(client: Any, table: str, columns: str) -> dx.Check:
     return dx.Check(GROUP, f"Read {table}", dx.PASS, f"Columns {columns} are readable.")
 
 
+def check_ai_providers() -> dx.Check:
+    """6. AI providers: an external mode has at least one configured external provider (passive check)."""
+    from services.ai_gateway import free_channels as fc
+    from services.ai_gateway import provider_factory as gw
+
+    name = "6. AI providers"
+    mode, source = gw.configured_mode()
+    if mode == gw.OFFLINE_ONLY:
+        return dx.Check(GROUP, name, dx.PASS, f"OFFLINE_ONLY ({source}): the Offline Mentor answers every request; "
+                        "no external AI calls are made.")
+    chain = gw.chain(mode)
+    ready = [p for p in chain if p.external and p.enabled()]
+    order = " > ".join(f"{p.name} ({p.model()})" if p.external else p.name for p in chain
+                       if not p.external or p.enabled())
+    notes = []
+    if mode == gw.FREE_ONLY and gw.provider("openrouter").enabled() and not gw.openrouter_is_free():
+        notes.append("OpenRouter is configured with a paid model, so FREE_ONLY leaves it out")
+    if fc.unknown_names():
+        notes.append(f"AI_FREE_CHANNELS has unknown names ({', '.join(fc.unknown_names())}), which are ignored")
+    note = (" Note: " + "; ".join(notes) + ".") if notes else ""
+    if not ready:
+        needed = ("OPENROUTER_API_KEY with OPENROUTER_MODEL (a :free model or openrouter/free), or NVIDIA_API_KEY"
+                  if mode == gw.FREE_ONLY else "the key and model of a provider of this mode")
+        return dx.Check(GROUP, name, dx.FAIL, f"{mode} ({source}) is enabled but no external provider of it is "
+                        f"configured, so every learner gets the Offline Mentor only.{note}",
+                        f"Set {needed} in the app secrets, or set AI_PROVIDER_MODE = \"OFFLINE_ONLY\" on purpose.")
+    return dx.Check(GROUP, name, dx.WARN if notes else dx.PASS,
+                    f"{mode} ({source}): {len(ready)} external provider(s) configured. Order: {order}.{note}",
+                    "Fix the secrets named above." if notes else "")
+
+
 def run(include_database: bool = True) -> list[dx.Check]:
     """All release checks, in order."""
     checks: list[dx.Check] = []
@@ -126,4 +159,5 @@ def run(include_database: bool = True) -> list[dx.Check]:
     except Exception as exc:
         checks.append(dx.Check(GROUP, "4. Notebook export", dx.FAIL, f"{type(exc).__name__}: {exc}",
                                "Report this output to the developers."))
+    checks.append(check_ai_providers())
     return checks

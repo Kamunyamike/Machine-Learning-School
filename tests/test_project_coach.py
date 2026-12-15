@@ -259,13 +259,15 @@ def test_exported_project_is_publishable(data) -> None:
         assert heading in report
 
 
-def test_release_check_in_demo_mode() -> None:
+def test_release_check_in_demo_mode(monkeypatch) -> None:
     pytest.importorskip("sklearn")
     from database import diagnostics as dx
     from services import release_check
 
+    monkeypatch.setenv("AI_PROVIDER_MODE", "OFFLINE_ONLY")
     checks = release_check.run()
     assert [c.name for c in checks] == ["1. Migrations applied", "2. Database health", "3. Portfolio Builder data",
-                                        "4. Notebook export", "5. Project ZIP export"]
+                                        "4. Notebook export", "5. Project ZIP export", "6. AI providers"]
+    assert checks[5].status == dx.PASS and "OFFLINE_ONLY" in checks[5].detail
     assert [c.status for c in checks[:3]] == [dx.SKIP] * 3
     assert checks[3].status == dx.PASS and checks[4].status == dx.PASS, [c.detail for c in checks]

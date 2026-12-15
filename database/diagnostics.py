@@ -253,6 +253,10 @@ def _provider_check(p: Any, mode_chain: tuple[str, ...], mode: str, test: bool) 
     if not p.enabled():
         return Check(AI_GROUP, name, SKIP, f"Not configured (set {', '.join(p.missing_config())}).")
     if p.key not in mode_chain and not test:
+        if p.key == "openrouter" and mode == "FREE_ONLY":
+            return Check(AI_GROUP, name, WARN, f"Configured with {p.model()}, which is not a free OpenRouter model, "
+                         "so FREE_ONLY does not use it.", "Set OPENROUTER_MODEL to a model ID ending in :free, or "
+                         "to openrouter/free.")
         return Check(AI_GROUP, name, SKIP, f"Configured ({p.model()}), not used in {mode}: no calls are made.")
     if test:
         request = GenerateRequest("diagnostics.test", [{"role": "user", "content": "Reply with OK."}],
@@ -299,9 +303,9 @@ def check_ai(test_external: bool = False) -> list[Check]:
     out = [Check(AI_GROUP, "Provider mode", WARN if state.reason else PASS,
                  detail + (f" Reason: {state.reason}." if state.reason else ""),
                  "Learners are served by the Offline Mentor meanwhile; nothing is interrupted." if state.reason else "")]
-    chain = tuple(pf.keys(state.effective))
+    chain = tuple(pf.keys(state.configured))  # paused providers still belong to the configured mode
     for key in pf.listed()[:-1]:
-        out.append(_provider_check(pf.provider(key), chain, state.effective, test_external))
+        out.append(_provider_check(pf.provider(key), chain, state.configured, test_external))
     started = time.perf_counter()
     reply = pf.provider("offline").complete(GenerateRequest("diagnostics.offline", [], offline=lambda: "")).text
     out.append(Check(AI_GROUP, "Offline Mentor", PASS if reply else FAIL,
@@ -309,10 +313,11 @@ def check_ai(test_external: bool = False) -> list[Check]:
                      "reflection scores.", ms=int((time.perf_counter() - started) * 1000)))
     cost = ct.tracker.status()
     if cost["level"] == ct.NO_BUDGET:
-        out.append(Check(AI_GROUP, "Monthly budget", PASS if state.configured == pf.OFFLINE_ONLY else WARN,
-                         f"No MONTHLY_AI_BUDGET set; estimated spend this month {cost['spent']:.4f} USD.",
-                         "" if state.configured == pf.OFFLINE_ONLY else "Set MONTHLY_AI_BUDGET to cap external AI "
-                         "spending."))
+        free = state.configured in (pf.OFFLINE_ONLY, pf.FREE_ONLY)
+        out.append(Check(AI_GROUP, "Monthly budget", PASS if free else WARN,
+                         f"No MONTHLY_AI_BUDGET set; estimated spend this month {cost['spent']:.4f} USD"
+                         + (f" ({state.configured} calls no paid provider)." if free else "."),
+                         "" if free else "Set MONTHLY_AI_BUDGET to cap external AI spending."))
     else:
         level = {ct.OK: PASS, ct.WARNING: WARN, ct.EXHAUSTED: FAIL}[cost["level"]]
         out.append(Check(AI_GROUP, "Monthly budget", level, f"{cost['spent']:.4f} of {cost['budget']:.2f} USD "
@@ -320,7 +325,23 @@ def check_ai(test_external: bool = False) -> list[Check]:
                          {WARN: "Over 80% of the budget: raise MONTHLY_AI_BUDGET or expect OFFLINE_ONLY soon.",
                           FAIL: "Budget reached: running OFFLINE_ONLY until next month or a higher "
                                 "MONTHLY_AI_BUDGET."}.get(level, "")))
+    answer = gateway.last_answer
+    out.append(Check(AI_GROUP, "Last answer", PASS if answer else SKIP, describe_last_answer(answer)))
     return out
+
+
+def describe_last_answer(answer: dict[str, Any] | None) -> str:
+    """Which provider answered the latest AI request on this server, and what failed before it."""
+    if not answer:
+        return "No AI request since the server started."
+    when = answer["at"].strftime("%Y-%m-%d %H:%M:%S UTC")
+    model = f" ({answer['model']})" if answer["model"] else ""
+    text = f"{answer['provider']}{model} answered {answer['operation']} at {when}"
+    text += f" in {answer['latency_ms']} ms" if not answer["offline"] else ""
+    failed = "; ".join(f"{a['provider']}: {a['category']}" for a in answer["attempts"])
+    if failed:
+        return text + f", after {failed}."
+    return text + (f" (no provider was tried: {answer['reason']})." if answer.get("reason") else ".")
 
 
 # ---------------------------------------------------------------------------

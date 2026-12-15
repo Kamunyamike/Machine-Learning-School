@@ -438,32 +438,40 @@ The product is a machine learning project coach. The flagship flow is: upload da
 ---
 
 
-### 4.7 The AI gateway (multi-provider, offline-first)
+### 4.7 The AI gateway (multi-provider, zero-cost pilot)
 
 `services/ai_gateway/` is the only route to an AI provider; a test fails if any other module imports `openai`.
 Callers build a `GenerateRequest` (operation, messages, and an `offline` function that writes the local answer)
 and call `gateway.generate()` or `gateway.stream()`. They never learn which provider answered.
 
-* **Modes** (`provider_factory.py`): `OFFLINE_ONLY` (default), `AUTO` (OpenAI, OpenRouter, Gemini, free channels,
-  local model, Offline Mentor), `FREE_ONLY` (free channels, Offline Mentor), `OPENAI_ONLY`, `OPENROUTER_ONLY`,
-  `GEMINI_ONLY`, `LOCAL_ONLY`. The mode comes from an
-  administrator override (AI Configuration, this process only), else `AI_PROVIDER_MODE`, else `OFFLINE_ONLY`.
-  Having credentials never changes the mode. The Offline Mentor is last in every mode.
+* **Modes** (`provider_factory.py`): `FREE_ONLY` (default; the pilot: OpenRouter with a free model, NVIDIA NIM,
+  Offline Mentor; never a paid provider), `OFFLINE_ONLY` (no external calls), `AUTO` (OpenAI, OpenRouter, Gemini,
+  free channels, local model, Offline Mentor), `OPENAI_ONLY`, `OPENROUTER_ONLY`, `GEMINI_ONLY`, `LOCAL_ONLY`. The mode
+  comes from an administrator override (AI Configuration, this process only), else `AI_PROVIDER_MODE`, else
+  `FREE_ONLY`; an invalid value also means `FREE_ONLY`. Having credentials never changes the mode. The Offline Mentor
+  is last in every mode and cannot be disabled.
 * **Providers** (`provider_base.py`): OpenAI, OpenRouter (`https://openrouter.ai/api/v1`), Gemini (its
   OpenAI-compatible endpoint) and a local server share one OpenAI-protocol implementation, so no new dependency
   is needed. Models come from secrets; only OpenAI keeps its existing default (`gpt-4o-mini`). A provider
   without a key or model is skipped.
-* **Free channels** (`free_channels.py`): free-tier OpenAI-compatible providers from the community list of free AI
-  APIs (Groq, Cerebras, NVIDIA NIM, Cloudflare Workers AI, OVHcloud, Cohere, plus one custom slot for any other
-  listed service). Each is a `ChannelSpec` (base URL, settings prefix, and whether it supports JSON mode and stream
-  usage; Cohere rejects `stream_options`). Order and selection: `AI_FREE_CHANNELS`. Estimated cost 0 by default.
-  Diagnostics list a channel once any of its settings is present.
+* **Free tier** (`free_channels.py`): OpenRouter joins it only when `OPENROUTER_MODEL` is free (an ID ending in
+  `:free`, or `openrouter/free`), so `FREE_ONLY` never spends money. NVIDIA NIM is a `ChannelSpec` (base URL
+  `https://integrate.api.nvidia.com/v1`, default model `meta/llama-3.3-70b-instruct`). Further optional channels from
+  the community list of free AI APIs are defined the same way (base URL, settings prefix, JSON-mode and stream-usage
+  support); each stays disabled, unlisted and silent until its key is set. Order: `AI_FREE_CHANNELS`, default
+  OpenRouter, NVIDIA, then the optional channels. Estimated cost 0. Diagnostics always list OpenRouter, NVIDIA and
+  the Offline Mentor, and any other provider once one of its settings is present.
 * **Failover** (`gateway.py`): any provider error (quota, rate limit, service unavailable, timeout, connection,
   configuration) moves to the next provider, and is logged with provider, model, latency and error type. Streaming
   fails over before the first chunk; if a stream breaks midway, the answer is finished by the Offline Mentor.
   Failover stops after `AI_FAILOVER_SECONDS` (default 30), so a long chain of slow providers never keeps a learner
   waiting. The effective mode is `OFFLINE_ONLY` when the budget is used up, when every provider failed (10 minutes, then
   automatic retry), or when every configured provider is cooling down.
+* **Last answer** (`Gateway.last_answer`): the provider, model, operation, time and earlier failures of the latest
+  request on this server, shown in Provider Health, AI Configuration and the "Last answer" diagnostics check.
+* **Release verification** (`release_check.check_ai_providers`, check 6): in an external mode (FREE_ONLY by default)
+  at least one external provider of that mode must be configured; a paid OpenRouter model in FREE_ONLY is a warning.
+  Passive: no request is sent.
 * **Health** (`health_monitor.py`): per provider, last success, average latency and cooldowns (30 minutes for
   quota, key, access or model problems; the provider's retry-after for rate limits; 2 minutes otherwise).
 * **Cost** (`cost_tracker.py`): estimated cost per call (`AI_COST_PER_1K_TOKENS`, per-provider overrides; local

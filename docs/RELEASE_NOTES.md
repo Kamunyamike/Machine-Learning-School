@@ -1,30 +1,37 @@
 # Release notes
 
-## Free-tier AI channels
+## Zero-cost pilot: FREE_ONLY with OpenRouter, NVIDIA and the Offline Mentor
 
-When paid credit runs out, the gateway can now use free-tier providers from the community list of free AI APIs
-(github.com/RitOnchain/awesome-free-ai-apis, CC BY 4.0). No learner-facing change and no new pages.
+The pilot runs without paid OpenAI access. No learner-facing change and no new pages.
 
-* **Channels:** Groq, Cerebras, NVIDIA NIM, Cloudflare Workers AI, OVHcloud AI Endpoints and Cohere, plus a custom
-  slot for any other OpenAI-compatible service on the list. Base URLs were checked against each provider's
-  documentation. A channel is used only when its key and model are set; no model is hard-coded.
-* **Where they sit:** `AUTO` tries OpenAI, OpenRouter, Gemini, then the free channels, the local model and the Offline
-  Mentor. A new `FREE_ONLY` mode uses only the free channels. `AI_FREE_CHANNELS` sets which ones and in what order.
-* **Provider quirks handled:** Cohere rejects the streaming usage option; JSON mode is only sent where the provider
-  supports it, and the notebook reviewer now also reads JSON wrapped in a code fence or a sentence. HTTP 402
-  ("payment required", used when free credit is gone) counts as exhausted quota.
-* **Failover time limit:** `AI_FAILOVER_SECONDS` (default 30) caps how long one request tries providers before the
-  Offline Mentor answers, so a long chain never leaves a learner waiting.
-* **Cost:** free channels are counted at 0 unless `{NAME}_COST_PER_1K_TOKENS` is set.
+* **FREE_ONLY is the default mode** (it was OFFLINE_ONLY). Order: **OpenRouter** (free model) → **NVIDIA NIM** →
+  **Offline Mentor**. OpenAI and other paid providers are never called in FREE_ONLY, even with a key set.
+* **OpenRouter** joins FREE_ONLY only with a free model (an ID ending in `:free`, or `openrouter/free`); with a paid
+  model it is left out and diagnostics warn. No OpenRouter model is assumed.
+* **NVIDIA NIM** (`https://integrate.api.nvidia.com/v1`) defaults to `meta/llama-3.3-70b-instruct` when `NVIDIA_MODEL`
+  is unset, so a key alone enables it.
+* **Failover:** quota exhausted, payment required (HTTP 402), rate limit, timeout, outage and connection failures move
+  to the next provider. `AI_FAILOVER_SECONDS` (default 30) caps how long one request tries providers. Learners never
+  see provider errors; the notebook reviewer also reads JSON wrapped in a code fence.
+* **System Diagnostics** now reports the **last answer**: which provider answered the latest request on this server,
+  with its model, time, and what failed before it. Provider Health always lists OpenRouter, NVIDIA and the Offline
+  Mentor; any other provider appears only once one of its settings is present.
+* **Release verification check 6, "AI providers":** fails when FREE_ONLY (or another external mode) is enabled with no
+  external provider configured; warns about a paid OpenRouter model in FREE_ONLY; passes for OFFLINE_ONLY.
+* **Optional channels:** further free providers from the community list of free AI APIs
+  (github.com/RitOnchain/awesome-free-ai-apis, CC BY 4.0) remain supported in `free_channels.py`. Each is disabled,
+  unlisted and silent until its key is set, and none is part of the pilot configuration.
+* **Cost:** OpenRouter free models, NVIDIA and optional channels are counted at 0.
 
 **Decisions to review:**
-1. The pilot default is still `OFFLINE_ONLY`. Free channels are used only after an administrator chooses `AUTO` or
-   `FREE_ONLY`.
-2. Prompts include the learner's first name, dataset column names and journal notes. Some free tiers log or train on
-   prompts; check each provider's terms before enabling it. The Cohere trial key and NVIDIA's developer access are
-   intended for evaluation.
-3. Six named channels plus one custom slot were added, not all 89 services: most of the list is small, trial-only or
-   needs a phone or card, and each named channel needed its URL and quirks checked. More can be added as presets.
+1. The default changed from OFFLINE_ONLY to FREE_ONLY. A deployment without OpenRouter or NVIDIA keys still works
+   (the Offline Mentor answers), but diagnostics show "no provider of FREE_ONLY is configured" and release check 6
+   fails until a key is set or `AI_PROVIDER_MODE = "OFFLINE_ONLY"` is chosen on purpose.
+2. OpenRouter's free models allow 20 requests per minute and 50 per day per account (1,000 per day after a 10 USD
+   credit purchase), so in a class NVIDIA will carry most requests once the daily quota is used.
+3. Prompts include the learner's first name, dataset column names and journal notes. Free tiers may log prompts, and
+   NVIDIA's API is a trial service: check both providers' terms.
+4. "Last answer" is kept per server process (Streamlit Cloud runs one), not per learner, and resets on restart.
 
 ---
 

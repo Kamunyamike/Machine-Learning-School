@@ -2,8 +2,8 @@
 
 * Every test gets a fresh in-memory Supabase stand-in (``MemoryClient``), so
   the suite needs no network, no Supabase project and no secrets.
-* AI runs in the default OFFLINE_ONLY mode with no credentials, so no provider is ever
-  called; gateway tests inject scripted provider clients where needed.
+* AI runs in the default FREE_ONLY mode with no credentials, so the Offline Mentor answers and
+  no provider is ever called; gateway tests inject scripted provider clients where needed.
 * ``tests/test_supabase.py`` also checks the *real* supabase-py SDK's HTTP
   requests through a mock transport, and has opt-in live tests.
 """
@@ -42,7 +42,9 @@ AI_SETTINGS = ("AI_PROVIDER_MODE", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENROUTER
 
 @pytest.fixture(autouse=True)
 def offline_ai(monkeypatch):
-    """Every test starts in the default mode (OFFLINE_ONLY) with no provider credentials and a fresh gateway."""
+    """Every test starts in the default mode (FREE_ONLY) with no provider credentials and a fresh gateway,
+    so the Offline Mentor answers unless a test configures a provider."""
+    from services.ai_gateway import gateway
     from services.ai_gateway import provider_factory as pf
     from services.ai_gateway.cost_tracker import tracker
     from services.ai_gateway.health_monitor import monitor
@@ -54,10 +56,12 @@ def offline_ai(monkeypatch):
     pf.set_override(None)
     monitor.reset()
     tracker.reset()
+    gateway.last_answer = None
     yield
     pf.set_override(None)
     monitor.reset()
     tracker.reset()
+    gateway.last_answer = None
 
 
 @pytest.fixture
@@ -112,3 +116,18 @@ def providers(use_provider):
         pf.set_override(mode)
         return scripted
     return install
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Control the AI health monitor's clock: clock.advance(seconds)."""
+    from services.ai_gateway.health_monitor import monitor
+
+    class Clock:
+        now = 1_000_000.0
+
+        def advance(self, seconds: float) -> None:
+            self.now += seconds
+    c = Clock()
+    monkeypatch.setattr(monitor, "_clock", lambda: c.now)
+    return c

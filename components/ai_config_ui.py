@@ -53,7 +53,8 @@ def provider_health() -> None:
         latency = f"{h['avg_latency_ms']} ms" if h["avg_latency_ms"] is not None else "n/a"
         note = ("needs " + ", ".join(h["missing"]) if h["missing"] else
                 (f"paused {h['cooldown_s']} s after {h['last_category']}" if h["cooldown_s"] else
-                 ("in use" if h["in_use"] else f"not used in {state.effective}")))
+                 (("waiting: " + state.reason if state.reason and h["external"] else "in use") if h["in_use"]
+                  else f"not used in {state.configured}")))
         rows.append(
             f"<li style='display:block'><div style='display:flex;justify-content:space-between;gap:1rem'>"
             f"<span><span class='mm-dot {cls}'></span><strong>{esc(h['name'])}</strong></span>"
@@ -62,6 +63,7 @@ def provider_health() -> None:
             f"Reachable: {reachable} | Last success: {_ago(h['last_success'])} | Average latency: {latency} | "
             f"{esc(note)}</div></li>")
     st.html("<ul class='mm-list'>" + "".join(rows) + "</ul>")
+    st.caption("Last answer on this server: " + dx.describe_last_answer(gateway.last_answer))
 
 
 def _admin_password() -> str:
@@ -86,13 +88,22 @@ def _unlocked() -> bool:
 
 
 def _free_summary() -> str:
-    """Which free-tier channels are ready, in the order they are tried, and how to add more."""
-    ready = [fc.CHANNELS[k].name for k in fc.order() if fc.CHANNELS[k].enabled()]
-    used = "used in AUTO after Gemini, and alone in FREE_ONLY" if ready else "none configured"
-    names = ", ".join(s.name or "Custom" for s in fc.SPECS)
-    return (f"{' > '.join(ready) if ready else 'None ready'} ({used}). Available: {names}; set a channel's key "
-            "and model in the secrets. Free tiers may log or train on prompts: check each provider's terms "
-            "before enabling it for learners.")
+    """The FREE_ONLY order with each provider's state, and the optional channels."""
+    parts = []
+    for p in pf.chain(pf.FREE_ONLY):
+        if not p.external:
+            parts.append(p.name)
+        elif p.enabled():
+            parts.append(f"{p.name} ({p.model()})")
+        elif p.key in pf.PILOT:
+            parts.append(f"{p.name} (needs {', '.join(p.missing_config())})")
+    configured = [fc.CHANNELS[s.key].name for s in fc.SPECS if s.key not in pf.PILOT and fc.CHANNELS[s.key].touched()]
+    optional = ", ".join(configured) if configured else "none configured"
+    note = ""
+    if pf.provider("openrouter").enabled() and not pf.openrouter_is_free():
+        note = " OpenRouter is left out because OPENROUTER_MODEL is not a free model (:free or openrouter/free)."
+    return (f"FREE_ONLY order: {' > '.join(parts)}.{note} Optional extra channels (free_channels.py): {optional}. "
+            "Free tiers may log or train on prompts: check each provider's terms.")
 
 
 def ai_configuration() -> None:
@@ -104,6 +115,12 @@ def ai_configuration() -> None:
     chain = pf.chain(state.effective)
     usable = [p for p in chain if not p.external or (p.enabled() and monitor.available(p.key))]
     active = usable[0].name if usable else "Offline Mentor"
+    order = " > ".join(p.name + ("" if not p.external or monitor.available(p.key) else " (paused)")
+                       for p in pf.chain(state.configured) if not p.external or p.enabled())
+    if state.effective != state.configured:
+        order += f" (now {state.effective}: {state.reason})"
+    rate = ("free models count as 0 USD" if state.configured in (pf.FREE_ONLY, pf.OFFLINE_ONLY) else
+            f"rate {ct.rate('openai'):g} USD per 1,000 tokens (AI_COST_PER_1K_TOKENS)")
     cost = ct.tracker.status()
     budget = "no limit set" if cost["budget"] is None else f"{cost['budget']:.2f} USD ({cost['pct']:g}% used)"
     level = {ct.OK: "pass", ct.NO_BUDGET: "skip", ct.WARNING: "warn", ct.EXHAUSTED: "fail"}[cost["level"]]
@@ -112,12 +129,12 @@ def ai_configuration() -> None:
         f"<li style='display:block'><strong>Provider mode</strong><div class='mm-meta'>Configured "
         f"{esc(state.configured)} (from {esc(state.source)}); effective {esc(state.effective)}"
         f"{esc(': ' + state.reason) if state.reason else ''}.</div></li>"
-        f"<li style='display:block'><strong>Active provider</strong><div class='mm-meta'>{esc(active)}</div></li>"
+        f"<li style='display:block'><strong>Active provider</strong><div class='mm-meta'>{esc(active)} (next "
+        f"request). Last answer: {esc(dx.describe_last_answer(gateway.last_answer))}</div></li>"
         f"<li style='display:block'><strong>Provider priority</strong><div class='mm-meta'>"
-        f"{esc(' > '.join(p.name for p in chain))}</div></li>"
+        f"{esc(order)}</div></li>"
         f"<li style='display:block'><strong>Cost status</strong><div class='mm-meta mm-status-{level}'>"
-        f"Estimated {cost['spent']:.4f} USD this month; budget {esc(budget)}. Rate "
-        f"{ct.rate('openai'):g} USD per 1,000 tokens (AI_COST_PER_1K_TOKENS).</div></li>"
+        f"Estimated {cost['spent']:.4f} USD this month; budget {esc(budget)}; {esc(rate)}.</div></li>"
         f"<li style='display:block'><strong>Free channels</strong><div class='mm-meta'>{esc(_free_summary())}"
         "</div></li></ul>")
     if cost["level"] == ct.WARNING:
@@ -135,7 +152,7 @@ def ai_configuration() -> None:
         monitor.clear_degraded()
         st.rerun()
     if c3.button("Use the secret", disabled=pf.override() is None,
-                 help="Remove the override: AI_PROVIDER_MODE (or the OFFLINE_ONLY default) applies again."):
+                 help="Remove the override: AI_PROVIDER_MODE (or the FREE_ONLY default) applies again."):
         pf.set_override(None)
         st.rerun()
 

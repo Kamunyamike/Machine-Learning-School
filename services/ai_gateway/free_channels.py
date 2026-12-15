@@ -4,20 +4,27 @@ These come from the community list of free AI APIs (github.com/RitOnchain/awesom
 CC BY 4.0). Almost every provider there speaks the OpenAI chat-completions protocol, so each
 channel is the same ``OpenAICompatibleProvider`` with its own base URL, key and model. Base URLs
 were checked against each provider's own documentation; models are never hard-coded (free
-catalogues change often), so a channel is enabled only when its key and model are set.
+catalogues change often), so a channel is enabled only when its key and model are set. The one
+exception is NVIDIA, the pilot's second provider, which defaults to meta/llama-3.3-70b-instruct.
 
 | Key        | Provider                 | Settings                                                          |
 |------------|--------------------------|-------------------------------------------------------------------|
-| groq       | Groq                     | GROQ_API_KEY, GROQ_MODEL                                          |
+| openrouter | OpenRouter free models   | OPENROUTER_API_KEY, OPENROUTER_MODEL (a ":free" model or openrouter/free) |
+| nvidia     | NVIDIA NIM               | NVIDIA_API_KEY, NVIDIA_MODEL (default meta/llama-3.3-70b-instruct) |
+| groq       | Groq (optional)          | GROQ_API_KEY, GROQ_MODEL                                          |
 | cerebras   | Cerebras                 | CEREBRAS_API_KEY, CEREBRAS_MODEL                                  |
-| nvidia     | NVIDIA NIM               | NVIDIA_API_KEY, NVIDIA_MODEL                                      |
 | cloudflare | Cloudflare Workers AI    | CLOUDFLARE_API_KEY (API token), CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_MODEL |
 | ovh        | OVHcloud AI Endpoints    | OVH_API_KEY, OVH_MODEL                                            |
 | cohere     | Cohere (trial key)       | COHERE_API_KEY, COHERE_MODEL                                      |
 | custom     | Any other listed service | CUSTOM_AI_URL, CUSTOM_AI_API_KEY, CUSTOM_AI_MODEL, CUSTOM_AI_NAME |
 
-AI_FREE_CHANNELS (optional) chooses which channels are used and in what order, for example
-"groq,nvidia,custom"; by default every configured channel is used in the order above.
+OpenRouter is a paid provider with free model variants, so it joins the free tier only when
+OPENROUTER_MODEL is free (an ID ending in ":free", or the openrouter/free router); with a paid
+model it is left out of FREE_ONLY, so FREE_ONLY never spends money.
+
+AI_FREE_CHANNELS (optional) chooses which channels are used and in what order; the pilot uses
+"openrouter,nvidia". By default every configured channel is used in the order above. A channel
+without credentials is simply skipped: it produces no warning and no failed check.
 Free channels are estimated at no cost; set {KEY}_COST_PER_1K_TOKENS (e.g. CEREBRAS_COST_PER_1K_TOKENS)
 if a channel spends prepaid credit.
 
@@ -35,6 +42,14 @@ from services.ai_gateway.provider_base import OpenAICompatibleProvider
 from services.runtime_config import read_setting
 
 ORDER_SETTING = "AI_FREE_CHANNELS"
+OPENROUTER = "openrouter"  # the paid provider whose free models may join the free tier
+FREE_ROUTER = "openrouter/free"
+
+
+def is_free_openrouter_model(model: str) -> bool:
+    """True for an OpenRouter model that costs nothing (":free" variants and the free router)."""
+    model = (model or "").strip().lower()
+    return model.endswith(":free") or model == FREE_ROUTER
 
 
 @dataclass(frozen=True)
@@ -48,18 +63,19 @@ class ChannelSpec:
     signup: str            # where an administrator gets a key, and the free allowance
     json_mode: bool = False
     stream_usage: bool = True
+    default_model: str = ""  # a recommended model; empty means the model setting is required
 
 
 SPECS: tuple[ChannelSpec, ...] = (
+    ChannelSpec("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "NVIDIA",
+                "build.nvidia.com (NVIDIA Developer Program, phone verification). About 40 requests per minute; "
+                "intended for development and prototyping.", default_model="meta/llama-3.3-70b-instruct"),
     ChannelSpec("groq", "Groq", "https://api.groq.com/openai/v1", "GROQ",
                 "console.groq.com (email). Free tier of roughly 30 requests per minute and about 1,000 per day "
                 "on most chat models.", json_mode=True),
     ChannelSpec("cerebras", "Cerebras", "https://api.cerebras.ai/v1", "CEREBRAS",
                 "cloud.cerebras.ai (payment method required). Starter credit after verification.",
                 json_mode=True),
-    ChannelSpec("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "NVIDIA",
-                "build.nvidia.com (NVIDIA Developer Program, phone verification). About 40 requests per minute; "
-                "intended for development and prototyping."),
     ChannelSpec("cloudflare", "Cloudflare Workers AI",
                 "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1", "CLOUDFLARE",
                 "dash.cloudflare.com (email). 10,000 neurons per day free; needs an API token and the account ID."),
@@ -90,6 +106,7 @@ class FreeChannelProvider(OpenAICompatibleProvider):
         self.key_setting = f"{spec.prefix}_API_KEY"
         self.model_setting = f"{spec.prefix}_MODEL"
         self.supports_json_mode = spec.json_mode
+        self.default_model = spec.default_model
         self.stream_usage = spec.stream_usage
 
     @property
@@ -124,15 +141,21 @@ CHANNELS: dict[str, FreeChannelProvider] = {s.key: FreeChannelProvider(s) for s 
 
 
 def order() -> list[str]:
-    """Channel keys in the order the gateway tries them (AI_FREE_CHANNELS, or the default order)."""
+    """Free-tier keys in the order the gateway tries them (AI_FREE_CHANNELS, or OpenRouter then the presets)."""
     chosen = [k.strip().lower() for k in read_setting(ORDER_SETTING).split(",") if k.strip()]
     if not chosen:
-        return list(CHANNEL_KEYS)
+        return [OPENROUTER, *CHANNEL_KEYS]
     seen: list[str] = []
     for key in chosen:
-        if key in CHANNELS and key not in seen:
+        if (key in CHANNELS or key == OPENROUTER) and key not in seen:
             seen.append(key)
     return seen
+
+
+def unknown_names() -> list[str]:
+    """Names in AI_FREE_CHANNELS that are not a free channel (ignored by the gateway)."""
+    return [k.strip() for k in read_setting(ORDER_SETTING).split(",")
+            if k.strip() and k.strip().lower() not in (*CHANNEL_KEYS, OPENROUTER)]
 
 
 def all_settings() -> list[str]:

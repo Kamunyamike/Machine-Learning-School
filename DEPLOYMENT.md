@@ -1,6 +1,6 @@
 # Deployment Guide: VS Code → GitHub → Supabase → Streamlit Cloud
 
-This takes about 20 minutes. You need a GitHub account, a Supabase account (the free tier works) and an OpenAI API key. There is no Docker or backend server.
+This takes about 20 minutes. You need a GitHub account and a Supabase account (the free tier works). For AI answers in the pilot, add a free OpenRouter key and a free NVIDIA key; without them the Offline Mentor answers every request. No OpenAI key is needed. There is no Docker or backend server.
 
 ---
 
@@ -52,7 +52,8 @@ If any bucket is missing, go to **Storage → New bucket**, enter the exact name
 ### 4.1 Copy your credentials
 - **Project URL**: the project's **Connect** dialog or **Settings → Data API**, e.g. `https://abcdefghijklmnop.supabase.co`.
 - **Secret key**: **Settings → API Keys** → **secret** key (`sb_secret_…`). On older projects you can use the legacy `service_role` key instead.
-- **OpenAI key**: https://platform.openai.com/api-keys
+- **OpenRouter key** (pilot provider 1): https://openrouter.ai/keys, and a free model ID (ending in `:free`, or `openrouter/free`)
+- **NVIDIA key** (pilot provider 2): https://build.nvidia.com, **Get API Key**
 
 > Use the **secret** key, never the publishable/anon key. The app calls Supabase only from the Streamlit server, so the key never reaches the browser. RLS is on with no public policies, so the public key can access nothing.
 
@@ -70,12 +71,16 @@ Edit `.streamlit/secrets.toml`:
 SUPABASE_URL   = "https://abcdefghijklmnop.supabase.co"
 SUPABASE_KEY   = "sb_secret_..."
 ADMIN_PASSWORD = "choose-one"         # opens AI Configuration; also set ANALYTICS_PASSWORD if you like
-# AI_PROVIDER_MODE = "OFFLINE_ONLY"   # pilot default: no external AI calls, no AI costs
-# OPENAI_API_KEY = "sk-..."           # used only when an administrator chooses a mode that includes OpenAI
+
+AI_PROVIDER_MODE   = "FREE_ONLY"      # the pilot (and the default): OpenRouter -> NVIDIA -> Offline Mentor
+OPENROUTER_API_KEY = "sk-or-..."
+OPENROUTER_MODEL   = "openrouter/free"   # or any model ID ending in ":free"
+NVIDIA_API_KEY     = "nvapi-..."
+NVIDIA_MODEL       = "meta/llama-3.3-70b-instruct"
 ```
 Then run the app with `streamlit run app.py`, or in VS Code use **Run and Debug → "Run ML Mentor AI (Streamlit)"**. Run the tests with `pytest`, or use VS Code's **Testing** panel.
 
-Check that neither the yellow **Demo mode** banner nor the blue **Offline AI** banner appears. If one does, the matching secret is missing.
+Check that the yellow **Demo mode** banner does not appear. If it does, the Supabase secrets are missing.
 
 Optional live check against your project (it creates and then deletes a test learner):
 ```bash
@@ -112,15 +117,16 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 
 - [ ] Before pushing: `python -m database.schema_consistency` prints "OK" and `pytest` passes.
 - [ ] After every code update: open **System Diagnostics**; if **Migrations** shows anything pending, run the SQL it shows in Supabase.
-- [ ] The **AI health check** shows Completions "Working". This is the only check that proves the OpenAI account has credit.
-- [ ] **Settings, System Diagnostics** shows every check green: credentials, `SELECT 1`, write permission (RLS), all seven tables, all four buckets and OpenAI. If any check is red, follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before testing anything else.
+- [ ] **Settings, System Diagnostics** shows every database check green: credentials, `SELECT 1`, write permission (RLS), all tables and all buckets. If any check is red, follow [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) before testing anything else.
+- [ ] **Run release verification** shows six green checks. **6. AI providers** reads "FREE_ONLY (AI_PROVIDER_MODE): 2 external provider(s) configured. Order: OpenRouter (...) > NVIDIA NIM (meta/llama-3.3-70b-instruct) > Offline Mentor." It fails if FREE_ONLY has no provider configured.
+- [ ] **AI Configuration** (administrator password) → **Test providers**: OpenRouter and NVIDIA NIM both pass. This is the only check that sends a request (5 tokens) to each provider.
 
 - [ ] The app opens on the onboarding page with **no** "Demo mode" notice, in the Dark Blue theme, with no emojis anywhere.
 - [ ] Onboarding: name → goal → experience → 12-question readiness check → results with a recommended path → Student ID `MLA-<year>-0001`.
 - [ ] Supabase **Table Editor → users_profile** shows that learner with `readiness` filled in, and `student_id_counters` shows the current year.
 - [ ] A second learner gets `MLA-<year>-0002`.
 - [ ] **AI Instructor:** the lesson focus shows path, module and lesson; the first reply asks you a question before explaining; answers never mention providers, keys or errors.
-- [ ] **AI Configuration** (System Diagnostics, administrator password): mode OFFLINE_ONLY (default), active provider Offline Mentor, cost 0.0000 USD.
+- [ ] **AI Configuration** (System Diagnostics, administrator password): mode FREE_ONLY, active provider OpenRouter, priority "OpenRouter > NVIDIA NIM > Offline Mentor", cost 0.0000 USD. After an AI Instructor question, **Last answer** names the provider that answered.
 - [ ] **Learning Paths:** marking a lesson complete adds a `progress` row.
 - [ ] **Dataset Lab:** generating a dataset shows learning objectives, adds a `generated_datasets` row, and adds a CSV under **Storage → datasets → MLA-…/**.
 - [ ] **Notebook Review:** uploading `assets/sample_notebook.ipynb` shows the Step 1 static analysis (12/12 workflow steps); **Get feedback** adds a `notebook_reviews` row and files in the `notebooks` and `reports` buckets.
@@ -147,7 +153,7 @@ The app reads `.streamlit/config.toml` (the Dark Blue theme, a 25 MB upload limi
 | Delete a learner | Learner: **My Progress → Learning goal and data**. Admin: delete their `users_profile` row (the cascade removes the rest) and their `MLA-…` folder in each bucket |
 | Back up | **Database → Backups** (paid plans) or `pg_dump` with the connection string |
 | Free-tier pausing | Free Supabase projects pause when inactive; resume them from the dashboard |
-| OpenAI spend | Set a monthly limit in the OpenAI dashboard |
+| AI free-tier limits | OpenRouter free models: 20 requests per minute and 50 per day per account (1,000 per day after a 10 USD credit purchase). When used up, NVIDIA answers, then the Offline Mentor; nothing to do |
 
 ## Troubleshooting
 
@@ -162,7 +168,7 @@ Run **Settings, System Diagnostics** first. The full guide, with SQL verificatio
 | "…(ConnectError / ProxyError)" | Project paused or wrong URL |
 | `permission denied for function allocate_student_id` | You used the anon key; switch to the secret/service_role key |
 | `Invalid JWT` with an `sb_secret_` key | Run `pip install -U supabase`; if it persists, use the legacy `service_role` key |
-| AI answers seem generic | The pilot runs OFFLINE_ONLY by design: the Offline Mentor answers from the lesson, dataset, journal, roadmap, rubric and reasoning scores. To use a provider, set `AI_PROVIDER_MODE` (see TROUBLESHOOTING section 8) |
+| AI answers seem generic | The Offline Mentor is answering: OpenRouter and NVIDIA are not configured, or both failed. **Last answer** in System Diagnostics says which provider answered and what failed before it (see TROUBLESHOOTING section 8) |
 | AI Configuration says "effective OFFLINE_ONLY" while AUTO is configured | Every provider failed, the budget is reached, or no provider is configured: the reason is shown. Learners are not affected |
 | "AI temporarily unavailable: Rate limit exceeded" | Requests or tokens per minute exceeded: wait and click **Retry**, or raise the usage tier for classes |
 | `ModuleNotFoundError` on Streamlit Cloud | `requirements.txt` must be next to `app.py` |

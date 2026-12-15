@@ -1,4 +1,4 @@
-"""AI gateway: offline-first default, failover across providers, recovery, budget, and learner safety.
+"""AI gateway: the FREE_ONLY default, failover across providers, recovery, budget, and learner safety.
 
 Provider calls go through the real OpenAI SDK (the protocol all external providers speak) to an
 httpx MockTransport that returns each provider's scripted responses, including streamed ones.
@@ -77,37 +77,33 @@ def _request(offline_text: str = "Offline guidance.") -> GenerateRequest:
                            offline=lambda: offline_text, max_tokens=50)
 
 
-@pytest.fixture
-def clock(monkeypatch):
-    """Control the health monitor's clock: clock.advance(seconds)."""
-    class Clock:
-        now = 1_000_000.0
-
-        def advance(self, seconds: float) -> None:
-            self.now += seconds
-    c = Clock()
-    monkeypatch.setattr(monitor, "_clock", lambda: c.now)
-    return c
-
-
 # ---------------------------------------------------------------------------
-# Offline-first pilot policy
+# Default mode
 # ---------------------------------------------------------------------------
 
-def test_default_is_offline_only_even_with_every_provider_configured(providers) -> None:
+def test_default_is_free_only_and_never_calls_a_paid_provider(providers) -> None:
     fakes = providers(openai=Scripted(), openrouter=Scripted(), gemini=Scripted())
     pf.set_override(None)                                   # no administrator choice: the default applies
-    assert pf.configured_mode() == (pf.OFFLINE_ONLY, "default")
-    response = gateway.generate(_request())
+    assert pf.configured_mode() == (pf.FREE_ONLY, "default")
+    response = gateway.generate(_request())                 # OpenRouter has a paid test model: left out
     assert response.offline and response.text == "Offline guidance."
-    assert sum(f.calls for f in fakes.values()) == 0        # no external call at all
+    assert sum(f.calls for f in fakes.values()) == 0        # no paid call at all
 
 
-def test_invalid_or_missing_mode_falls_back_to_offline_only(monkeypatch) -> None:
+def test_default_mode_without_any_provider_runs_the_offline_mentor() -> None:
+    state = gateway.mode()
+    assert (state.configured, state.source, state.effective) == (pf.FREE_ONLY, "default", pf.OFFLINE_ONLY)
+    assert state.reason == "no provider of FREE_ONLY is configured"
+    assert gateway.generate(_request()).text == "Offline guidance."
+
+
+def test_invalid_or_missing_mode_falls_back_to_the_free_only_default(monkeypatch) -> None:
     monkeypatch.setenv("AI_PROVIDER_MODE", "auto")
     assert pf.configured_mode() == ("AUTO", "AI_PROVIDER_MODE")
+    monkeypatch.setenv("AI_PROVIDER_MODE", "offline-only")
+    assert pf.configured_mode() == (pf.OFFLINE_ONLY, "AI_PROVIDER_MODE")
     monkeypatch.setenv("AI_PROVIDER_MODE", "EVERYTHING")
-    assert pf.configured_mode() == (pf.OFFLINE_ONLY, "default")
+    assert pf.configured_mode() == (pf.FREE_ONLY, "default")
     with pytest.raises(ValueError):
         pf.set_override("EVERYTHING")
 

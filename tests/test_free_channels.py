@@ -62,11 +62,16 @@ def test_channel_endpoints_match_the_providers_documentation(monkeypatch) -> Non
     assert cloudflare.url() == "https://api.cloudflare.com/client/v4/accounts/abc123/ai/v1" and cloudflare.enabled()
 
 
-def test_no_model_is_hard_coded_and_a_key_alone_enables_nothing(monkeypatch) -> None:
+def test_only_nvidia_has_a_recommended_model(monkeypatch) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "gsk-real-looking")
     groq = fc.CHANNELS["groq"]
     assert not groq.enabled() and groq.missing_config() == ["GROQ_MODEL"] and groq.model() == ""
-    assert all(not p.default_model for p in fc.CHANNELS.values())
+    assert [k for k, p in fc.CHANNELS.items() if p.default_model] == ["nvidia"]
+    assert pf.provider("openrouter").model() == ""                   # OpenRouter: never assumed
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
+    assert fc.CHANNELS["nvidia"].enabled() and fc.CHANNELS["nvidia"].model() == "meta/llama-3.3-70b-instruct"
+    monkeypatch.setenv("NVIDIA_MODEL", "nvidia/another-model")
+    assert fc.CHANNELS["nvidia"].model() == "nvidia/another-model"
     monkeypatch.setenv("GROQ_API_KEY", "your-key-here")            # placeholder keys are ignored
     monkeypatch.setenv("GROQ_MODEL", "a-model")
     assert groq.missing_config() == ["GROQ_API_KEY"]
@@ -84,7 +89,7 @@ def test_custom_channel_reaches_any_listed_service(monkeypatch) -> None:
 
 def test_auto_uses_free_channels_after_the_paid_providers(providers) -> None:
     fakes = providers(openai=Recording(QUOTA), groq=Recording(text="From Groq."))
-    assert pf.keys("AUTO") == ["openai", "openrouter", "gemini", *fc.CHANNEL_KEYS, "local", "offline"]
+    assert pf.keys("AUTO") == ["openai", "openrouter", "gemini", *fc.CHANNEL_KEYS, "local", "offline"]  # no duplicate
     response = gateway.generate(_request())
     assert response.provider == "groq" and response.text == "From Groq." and not response.offline
     assert [a["provider"] for a in response.attempts] == ["OpenAI"] and fakes["groq"].calls == 1
@@ -92,7 +97,7 @@ def test_auto_uses_free_channels_after_the_paid_providers(providers) -> None:
 
 def test_free_only_never_calls_a_paid_provider(providers) -> None:
     fakes = providers(mode="FREE_ONLY", openai=Recording(text="Paid."), nvidia=Recording(text="From NVIDIA."))
-    assert pf.keys("FREE_ONLY") == [*fc.CHANNEL_KEYS, "offline"]
+    assert pf.keys("FREE_ONLY") == [*fc.CHANNEL_KEYS, "offline"]    # OpenRouter has no free model here
     response = gateway.generate(_request())
     assert response.provider == "nvidia" and fakes["openai"].calls == 0
     assert "".join(gateway.stream(_request())) == "From NVIDIA." and fakes["openai"].calls == 0
@@ -113,8 +118,8 @@ def test_daily_free_limit_moves_to_the_next_channel(providers) -> None:
                       cohere=Recording(text="From Cohere."))
     response = gateway.generate(_request())
     assert response.provider == "cohere"
-    assert [(a["provider"], a["category"]) for a in response.attempts] == [("Groq", "rate_limited"),
-                                                                          ("NVIDIA NIM", "server")]
+    assert [(a["provider"], a["category"]) for a in response.attempts] == [("NVIDIA NIM", "server"),
+                                                                          ("Groq", "rate_limited")]
     gateway.generate(_request())                                   # both paused: straight to Cohere
     assert fakes["groq"].calls == 1 and fakes["nvidia"].calls == 1 and fakes["cohere"].calls == 2
 
@@ -169,11 +174,11 @@ def test_free_channels_cost_nothing_unless_told_otherwise(providers, monkeypatch
 
 def test_failover_time_limit_hands_over_to_the_offline_mentor(providers, monkeypatch) -> None:
     monkeypatch.setenv("AI_FAILOVER_SECONDS", "0.05")
-    fakes = providers(mode="FREE_ONLY", groq=Recording(UNAVAILABLE, delay=0.1), nvidia=Recording(text="Late."))
+    fakes = providers(mode="FREE_ONLY", nvidia=Recording(UNAVAILABLE, delay=0.1), groq=Recording(text="Late."))
     response = gateway.generate(_request())
-    assert response.offline and fakes["nvidia"].calls == 0
+    assert response.offline and fakes["groq"].calls == 0
     assert gateway.mode().effective == "FREE_ONLY"                  # not every channel failed: no offline switch
-    assert "".join(gateway.stream(_request())) == "Late."          # groq paused, nvidia answers in time
+    assert "".join(gateway.stream(_request())) == "Late."          # nvidia paused, groq answers in time
 
 
 def test_failover_seconds_setting(monkeypatch) -> None:
@@ -186,15 +191,15 @@ def test_failover_seconds_setting(monkeypatch) -> None:
 
 
 def test_diagnostics_show_configured_free_channels_only(providers, monkeypatch) -> None:
-    assert pf.listed() == ["openai", "openrouter", "gemini", "local", "offline"]
-    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")             # partly configured: shown, with what is missing
+    assert pf.listed() == ["openrouter", "nvidia", "offline"]        # the pilot providers, always
+    monkeypatch.setenv("CEREBRAS_API_KEY", "csk-test")              # partly configured: shown, with what is missing
     providers(mode="FREE_ONLY", groq=Recording(text="ok"))
-    assert pf.listed() == ["openai", "openrouter", "gemini", "groq", "nvidia", "local", "offline"]
+    assert pf.listed() == ["openrouter", "nvidia", "groq", "cerebras", "offline"]
     checks = {c.name: c for c in dx.check_ai()}
-    assert checks["NVIDIA NIM"].status == dx.SKIP and "NVIDIA_MODEL" in checks["NVIDIA NIM"].detail
+    assert checks["Cerebras"].status == dx.SKIP and "CEREBRAS_MODEL" in checks["Cerebras"].detail
     assert "Groq" in checks and "Cohere" not in checks
     health = {h["key"]: h for h in gateway.provider_health()}
-    assert health["groq"]["enabled"] and health["groq"]["in_use"] and not health["nvidia"]["enabled"]
+    assert health["groq"]["enabled"] and health["groq"]["in_use"] and not health["cerebras"]["enabled"]
 
 
 def test_payment_required_counts_as_exhausted_credit() -> None:
@@ -211,5 +216,5 @@ def test_settings_list_and_modes() -> None:
     for expected in ("AI_FREE_CHANNELS", "GROQ_API_KEY", "GROQ_MODEL", "CLOUDFLARE_ACCOUNT_ID", "CUSTOM_AI_URL",
                      "CUSTOM_AI_NAME", "COHERE_COST_PER_1K_TOKENS"):
         assert expected in names
-    assert "FREE_ONLY" in pf.MODES and pf.configured_mode() == ("OFFLINE_ONLY", "default")
+    assert "FREE_ONLY" in pf.MODES and pf.configured_mode() == ("FREE_ONLY", "default")
     assert all(spec.signup for spec in fc.SPECS)

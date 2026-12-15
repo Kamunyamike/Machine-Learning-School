@@ -250,39 +250,43 @@ select tablename, policyname from pg_policies where schemaname = 'public';   -- 
 Every AI request goes through the AI gateway (`services/ai_gateway`). Learners never see a provider name, an
 API error or a retry button: if a provider fails, the next one answers, and the Offline Mentor always answers last.
 
-**Pilot policy: OFFLINE_ONLY.** The default mode makes no external AI calls and costs nothing, even when
-provider keys are present. The Offline Mentor answers from the lesson, the dataset profile (with the actual
-numbers, such as a column's missing share and the suggested fix), the Decision Journal, the project roadmap,
-the rubric and the learner's reasoning scores. Notebook reviews use the static analysis and rubric.
+**Pilot configuration: FREE_ONLY (the default).** No paid provider is ever called. Requests go to:
 
-**Switching to a provider (after the pilot).** Set `AI_PROVIDER_MODE` in the app secrets (`AUTO`, `OPENAI_ONLY`,
-`OPENROUTER_ONLY`, `GEMINI_ONLY` or `LOCAL_ONLY`) with that provider's key and model. To try a mode without
-changing secrets, use **Mode for this server** in AI Configuration; it lasts until the app restarts.
+1. **OpenRouter**, with a free model (`OPENROUTER_MODEL` ending in `:free`, or `openrouter/free`). With a paid model,
+   FREE_ONLY leaves OpenRouter out and System Diagnostics shows a warning.
+2. **NVIDIA NIM** (`NVIDIA_API_KEY`; model default `meta/llama-3.3-70b-instruct`).
+3. The **Offline Mentor**, which always answers last: from the lesson, the dataset profile (with the actual numbers,
+   such as a column's missing share and the suggested fix), the Decision Journal, the project roadmap, the rubric and
+   the learner's reasoning scores. Notebook reviews use the static analysis and rubric.
 
-**Free-tier channels (when paid credit runs out).** Groq, Cerebras, NVIDIA NIM, Cloudflare Workers AI, OVHcloud,
-Cohere and any other OpenAI-compatible service from the
-[free AI APIs list](https://github.com/RitOnchain/awesome-free-ai-apis) (the custom channel) can be added with a key
-and a model each. `AUTO` tries them after OpenAI, OpenRouter and Gemini; `FREE_ONLY` uses only them, so no paid
-provider is called. Free tiers allow a few hundred to about a thousand requests a day: when one is used up the
-provider answers HTTP 429, the channel is paused for the time it asks, and the next one answers. Configure two or
-three channels for a class. Free tiers may log or train on prompts, which include the learner's first name, dataset
-column names and journal notes: read each provider's terms before enabling it.
+If OpenRouter fails (quota exhausted, payment required, rate limit, timeout, outage), NVIDIA answers; if NVIDIA fails
+too, the Offline Mentor answers. OpenRouter's free models allow 20 requests per minute and 50 per day per account
+(1,000 per day after a 10 USD credit purchase), so in a class NVIDIA will often answer once OpenRouter's daily quota is
+used up; OpenRouter is retried 30 minutes later. Free tiers may log prompts, which include the learner's first name,
+dataset column names and journal notes: read each provider's terms. Without either key, FREE_ONLY runs on the
+Offline Mentor and System Diagnostics says "no provider of FREE_ONLY is configured".
 
-| Free channel problem | Cause | Fix |
+**Other modes.** `OFFLINE_ONLY` makes no external AI calls at all. `AUTO`, `OPENAI_ONLY`, `OPENROUTER_ONLY`,
+`GEMINI_ONLY` and `LOCAL_ONLY` use paid or local providers. To try a mode without changing secrets, use
+**Mode for this server** in AI Configuration; it lasts until the app restarts. Optional extra free channels are listed
+in `services/ai_gateway/free_channels.py`; each stays disabled, with no warning, until its key is set.
+
+| Pilot problem | Cause | Fix |
 |---|---|---|
-| Channel "needs NAME_MODEL" | No model set (none is assumed) | Copy a chat model ID from the provider's model list |
-| Cloudflare "needs CLOUDFLARE_ACCOUNT_ID" | The URL contains the account | Copy it from the Cloudflare dashboard |
-| Channel red, "bad_request" | The model rejects a parameter, or is not a chat model | Pick another chat model; prefer non-reasoning models, whose answers fit the token limit |
-| Answers come from the Offline Mentor after a pause | `AI_FAILOVER_SECONDS` (default 30) was reached while providers were slow | Remove slow channels or reorder them with `AI_FREE_CHANNELS` |
+| OpenRouter "Configured with ..., which is not a free OpenRouter model" | A paid model in FREE_ONLY | Set `OPENROUTER_MODEL` to a `:free` model or `openrouter/free` |
+| Release check "6. AI providers" fails | FREE_ONLY is on but neither OpenRouter nor NVIDIA has a key | Add the keys, or set `AI_PROVIDER_MODE = "OFFLINE_ONLY"` on purpose |
+| Provider red, "bad_request" or "model_not_found" | The model ID is wrong or is not a chat model | Copy a chat model ID from the provider's model list |
+| Answers come from the Offline Mentor after a pause | `AI_FAILOVER_SECONDS` (default 30) was reached while providers were slow | Check both providers' status pages |
 
 **Verify:** **Settings, System Diagnostics** shows **Provider health** (enabled, reachable, model, last success,
-average latency; green, yellow or red) and, with the administrator password, **AI Configuration**. Normal
+average latency; green, yellow or red), the **Last answer** (which provider answered the latest request on this
+server, and which failed before it) and, with the administrator password, **AI Configuration**. Normal
 diagnostics never contact a provider. **Test providers** sends a 5-token request to each enabled provider.
 
 | Shown in AI Configuration or Provider health | Meaning | What happens | Fix |
 |---|---|---|---|
-| Effective OFFLINE_ONLY: "no provider of AUTO is configured" | No key and model are set for the chosen mode | Offline Mentor answers | Set the provider's key and model |
-| Provider red, "quota_exhausted" | Credits used up or billing not set up | Provider skipped for 30 minutes, then retried | Add credit at the provider (for OpenAI: platform.openai.com, Billing and Limits) |
+| Effective OFFLINE_ONLY: "no provider of FREE_ONLY is configured" | No key is set for OpenRouter or NVIDIA | Offline Mentor answers | Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or `NVIDIA_API_KEY` |
+| Provider red, "quota_exhausted" | Free daily quota used up, credits used up, or payment required (HTTP 402) | Provider skipped for 30 minutes, then retried; the next provider answers | Usually nothing: OpenRouter's free quota resets each UTC day |
 | Provider red, "auth", "permission" or "model_not_found" | Wrong key, no access, or a misspelled model | Skipped for 30 minutes | Fix the key or model secret |
 | Provider yellow, "rate_limited" | Too many requests per minute | Skipped for the provider's retry-after time | Usually nothing; for classes, raise the usage tier |
 | Provider yellow, "timeout", "connection" or "server" | Network problem or outage | Skipped for 2 minutes | Check the provider's status page |
